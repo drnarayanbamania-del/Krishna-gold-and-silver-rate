@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "39856197550",
+    "project_id": "krishna-golds",
+    "storage_bucket": "krishna-golds.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:39856197550:android:51837d7cacd2a98b3d423f",
+        "android_client_info": {
+          "package_name": "com.krishna.bullion"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBrA8_1GrHvLNvZxoePx5Tbq-hWBCFmzEs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
