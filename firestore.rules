@@ -1,0 +1,17 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /publicRates/{docId} {
+      allow read: if true;
+      allow write: if false; // Only trusted Cloud Functions/Admin SDK may publish market rates.
+    }
+    match /rateHistory/{entryId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /users/{uid} {
+      allow read, create, update: if request.auth != null && request.auth.uid == uid;
+      allow delete: if false;
+    }
+  }
+}
