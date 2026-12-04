@@ -71,6 +71,21 @@ The GitHub Actions workflow extracts `app.zip` and `functions.zip`, copies `ci/a
 
 Locally the build cannot be run on the current machine: there is no JDK, no Android SDK and no `firebase` CLI. Only the Node source was verified (`node --check` on `functions/index.js`, `rateMonitor.js`, `rateValidation.js`, `rateAlerter.js`, `forecast.js`, `marketData.js` and `aiNarrative.js`; 19 assertion checks over the alert module against a fake `fetch`; and forecast assertions against live Yahoo Finance closes plus synthetic boards, covering the contract, the rupee-anchor, the no-published-rates and the no-market-data paths). The Kotlin changes in `app/src/main/java/com/krishna/bullion/MainActivity.kt` were statically reviewed only, never compiled, the deployed schedules were never run, and no AI commentary has been produced yet (no key configured).
 
+## UI preview on localhost
+
+`preview/index.html` is a static mirror of the Compose UI (phone frame, rate cards, forecast,
+video card) with **sample numbers** — it does not read Firestore and is not the Android app.
+
+```bash
+node preview/serve.js          # → http://127.0.0.1:5173/
+PORT=8080 node preview/serve.js # another port
+```
+
+No install or build step: `preview/serve.js` uses Node built-ins only and binds to `127.0.0.1`
+(never `0.0.0.0`), so nothing is exposed on the network. Stop it with Ctrl+C. It serves the
+`preview/` folder as-is, so editing `preview/index.html` and reloading the browser is enough.
+To view the real app, build the APK (see CI) and install it on a device.
+
 ## Documentation
 
 - [Indore rates plan](docs/INDORE_RATES_PLAN.md) — current direction, data contract, proposed design
