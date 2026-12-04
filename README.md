@@ -1,55 +1,51 @@
-# KRISHNA Gold & Silver — Android + Firebase starter
+# KRISHNA Gold & Silver — IBJA Integration Preparation
 
-A native Android (Kotlin + Jetpack Compose) app foundation with a royal navy/gold theme, live Firestore listener, gold purity calculator, rate/history/settings screens, Firestore rules and a Cloud Functions integration boundary.
+Native Android (Kotlin + Jetpack Compose) and Firebase starter for the KRISHNA Gold & Silver application.
 
-## Important status
-- This is a source project, **not a compiled APK**.
-- The current UI intentionally shows blank rates / demo mode until a verified provider publishes data.
-- IBJA benchmark, MCX futures and COMEX quotes are separate feeds/products. A single API may not legally provide all of them.
-- Dealer BUY/SELL prices require a dealer feed or authorized admin pricing rules.
-- Do not treat demo/empty values as live market prices.
+## Current integration status
 
-## Requirements
-- Android Studio (current stable), JDK 17 or 21, Android SDK Platform 35
-- Firebase project with Android app package `com.krishna.bullion`
-- Firebase CLI and Node.js 20 for Cloud Functions deployment
+- Selected provider: **IBJA Gold & Silver Rates API**.
+- API subscription/access: **Not yet obtained**.
+- Provider credentials: **Not configured**.
+- Live rates: **Not available; no market values are fabricated**.
+- Automatic refresh: planned for the two IBJA publication sessions, subject to UAT confirmation.
+- Public app display: blocked until IBJA gives written permission for redistribution/display, including historical data.
+- Market scope: IBJA publishes an India-wide benchmark; it is not an Indore jeweller's local BUY/SELL quote.
+- Main branch: unchanged. Development work is isolated to `feature/indore-auto-rates`.
 
-## Firebase setup
-1. Create a Firebase project and register Android app ID `com.krishna.bullion`.
-2. Download `google-services.json` and place it in `app/google-services.json` (not included in this archive).
-3. Enable Cloud Firestore and Authentication (enable the sign-in methods you plan to use).
-4. Deploy Firestore rules: `firebase deploy --only firestore:rules`.
-5. Install Functions dependencies from `functions/` and deploy after configuring the provider adapter.
-6. Assign the `admin: true` custom claim to the authorized admin UID using a trusted Admin SDK environment. Never let the app assign its own admin claim.
-7. Store provider credentials with `firebase functions:secrets:set METALS_API_KEY`.
+## Important provider limitations
 
-## Firestore contract
-Document: `publicRates/current`
+IBJA benchmark rates must be labelled as IBJA/India benchmark data. Do not present them as Indore dealer rates. Gold/silver values, units, tax basis, source date and session must be taken from the provider's actual response and current integration kit.
 
-```json
-{
-  "updatedAt": "Firestore Timestamp",
-  "provider": "licensed-provider-name",
-  "rates": [
-    {"id":"gold999","name":"GOLD 999","buy":0,"sell":0,"unit":"INR/10g"},
-    {"id":"gold22","name":"22KT GOLD","buy":0,"sell":0,"unit":"INR/10g"},
-    {"id":"silver999","name":"SILVER 999","buy":0,"sell":0,"unit":"INR/kg"}
-  ]
-}
-```
+Do not display placeholder zeros as prices. Do not silently carry a previous rate forward as current. A holiday/no-publication day should show the last successful update as stale, with its original timestamp.
 
-Use numeric values only after provider normalization and document the quote basis (per gram/10g/kg, GST, premium, location, timestamp and currency). Add MCX/COMEX in separate collections with contract/expiry and exchange timestamp fields; do not mix them with retail bullion rates.
+## Repository documentation
 
-## Build APK
-1. Open this folder in Android Studio.
-2. Add `app/google-services.json`.
-3. Sync Gradle.
-4. Build > Build Bundle(s) / APK(s) > Build APK(s).
-5. Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+- [IBJA provider implementation plan](docs/IBJA_PROVIDER_IMPLEMENTATION_PLAN.md)
+- [IBJA source audit](docs/IBJA_SOURCE_AUDIT.md)
+- [Finalization and release gates](docs/IBJA_FINALIZATION_STATUS.md)
 
-## Remaining production work
-- Select and contract a licensed market-data provider for IBJA/retail, MCX and COMEX data.
-- Implement and test provider adapters in Cloud Functions; validate timestamps, units, stale-feed alerts and failure handling.
-- Add secure admin sign-in, custom-claim provisioning, admin pricing editor and audit log.
-- Add actual historical snapshots and charts.
-- Verify market-data redistribution rights before showing rates to customers.
+## Architecture after approval and UAT
+
+IBJA API → Firebase Cloud Functions (server-side secret) → validated and normalized Firestore records → Android app.
+
+The Android app must never contain the IBJA access token. Credentials belong in Firebase Secret Manager / Functions secrets. Provider writes must be server-side only. Admin privileges must use server-managed Firebase custom claims, not user-editable profile fields.
+
+## Required before production
+
+1. Obtain IBJA subscription quote and current API integration kit.
+2. Obtain UAT credentials and verify endpoint, response schema, encryption/decryption, date/session fields, rate limits and retry policy.
+3. Obtain written permission to display rates and history in the customer-facing Android app.
+4. Complete full Kotlin source/UI audit and verify the original Gradle build configuration.
+5. Tighten Firestore user profile rules and verify all authorization uses server-managed custom claims.
+6. Implement and test provider adapter, scheduled refresh, idempotent history snapshots, stale-feed handling, alerts and admin monitoring.
+7. Run UAT and real-device tests; build a signed release APK/AAB.
+8. Obtain explicit approval before Firebase deployment, merge into `main`, or public release.
+
+## Build
+
+The current GitHub Actions workflow builds a **debug APK** using a CI Gradle override. This is not a signed production release and does not establish that the original archived Android project builds without the override. See the workflow run and build logs before relying on an artifact.
+
+## Safety
+
+No provider key, subscription, live rate or local dealer quote is embedded in this repository. No Firebase deployment or production publication is authorized by this preparation work.
