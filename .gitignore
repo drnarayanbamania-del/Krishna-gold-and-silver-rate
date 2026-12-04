@@ -1,0 +1,27 @@
+# Secrets — never commit real values. Templates stay tracked.
+.env
+.env.*
+!.env.example
+
+# Local Firebase CLI state
+.firebase/
+firebase-debug.log
+firestore-debug.log
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Android / Gradle build output
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS / editor noise
+Thumbs.db
+desktop.ini
+.DS_Store
