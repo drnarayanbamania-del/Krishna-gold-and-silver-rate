@@ -1,0 +1,12 @@
+{
+  "rateDate": "2026-12-04",
+  "session": "PM",
+  "rates": [
+    { "id": "gold999", "name": "Gold 999", "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "gold995", "name": "Gold 995", "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "gold916", "name": "Gold 916", "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "gold750", "name": "Gold 750", "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "gold585", "name": "Gold 585", "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "silver999", "name": "Silver 999", "buy": 0, "sell": 0, "unit": "₹/kg" }
+  ]
+}
