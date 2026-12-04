@@ -16,6 +16,8 @@ const {
   runVideoRefresh,
   runForecastJob,
   runFreshnessMonitor,
+  recordJobStatus,
+  runJobWithStatus,
 } = require('../jobs');
 
 /** Timestamp stand-in: jobs only ever store it or call toDate(). */
@@ -204,4 +206,82 @@ test('runFreshnessMonitor: logs a run and never writes a rate', async () => {
   );
   assert.equal(alertKeys.length, 1);
   assert.equal(db.store.get(alertKeys[0]).delivered, false);
+});
+
+test('runJobWithStatus: a good run is recorded in systemJobs/latest', async () => {
+  const db = createDb();
+  const admin = createAdminStub();
+  const at = new Date('2026-12-04T02:00:00Z');
+
+  const result = await runJobWithStatus({
+    name: 'forecast',
+    runner: async () => ({ status: 'no_published_rates', boardsRead: 0 }),
+    db,
+    admin,
+    target: 'github-actions',
+    clock: () => at,
+  });
+
+  assert.equal(result.status, 'no_published_rates');
+  const entry = db.store.get('systemJobs/latest').forecast;
+  assert.equal(entry.status, 'ok');
+  assert.equal(entry.target, 'github-actions');
+  assert.equal(entry.error, null);
+  assert.equal(entry.durationMs, 0);
+  assert.deepEqual(entry.result, { status: 'no_published_rates', boardsRead: 0 });
+  assert.ok(entry.ranAt);
+  assert.ok(db.store.get('systemJobs/latest').updatedAt);
+});
+
+test('runJobWithStatus: a skipped job is recorded as skipped with its reason', async () => {
+  const db = createDb();
+
+  await runJobWithStatus({
+    name: 'video',
+    runner: async () => ({ status: 'skipped', reason: 'no-api-key' }),
+    db,
+    admin: createAdminStub(),
+  });
+
+  const entry = db.store.get('systemJobs/latest').video;
+  assert.equal(entry.status, 'skipped');
+  assert.deepEqual(entry.result, { status: 'skipped', reason: 'no-api-key' });
+  assert.equal(entry.target, 'cli');
+});
+
+test('runJobWithStatus: a crash is recorded as failed and still rethrown', async () => {
+  const db = createDb();
+
+  await assert.rejects(
+    runJobWithStatus({
+      name: 'monitor',
+      runner: async () => {
+        throw new Error('boom: quota exceeded');
+      },
+      db,
+      admin: createAdminStub(),
+    }),
+    /boom: quota exceeded/,
+  );
+
+  const entry = db.store.get('systemJobs/latest').monitor;
+  assert.equal(entry.status, 'failed');
+  assert.equal(entry.result, null);
+  assert.match(entry.error, /boom: quota exceeded/);
+});
+
+test('recordJobStatus: entries merge so one document holds every job', async () => {
+  const db = createDb();
+  const admin = createAdminStub();
+  const ranAt = new Date('2026-12-04T02:00:00Z');
+  const finishedAt = new Date('2026-12-04T02:00:02Z');
+
+  await recordJobStatus({ db, admin, name: 'video', status: 'ok', startedAt: ranAt, finishedAt, result: { ok: 1 } });
+  await recordJobStatus({ db, admin, name: 'forecast', status: 'ok', startedAt: ranAt, finishedAt });
+
+  const doc = db.store.get('systemJobs/latest');
+  assert.equal(doc.video.status, 'ok');
+  assert.equal(doc.forecast.status, 'ok');
+  assert.equal(doc.video.durationMs, 2000);
+  assert.equal(doc.forecast.result, null);
 });

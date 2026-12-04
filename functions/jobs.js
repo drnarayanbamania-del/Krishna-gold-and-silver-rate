@@ -325,9 +325,88 @@ async function runFreshnessMonitor({ db, admin, env = process.env, deliver = del
   };
 }
 
+const STATUS_COLLECTION = 'systemJobs';
+const STATUS_DOC = 'latest';
+
+/**
+ * Records the outcome of one job run in `systemJobs/latest`.
+ *
+ * The document holds one field per job (video, forecast, monitor), merged on
+ * every run, so the owner can look at a single document and see whether each
+ * scheduled job really ran, when, and what it produced — a silent failure shows
+ * up as `status: "failed"` with the error message. Nothing is invented: values
+ * come from the run that just finished.
+ */
+async function recordJobStatus({
+  db,
+  admin,
+  name,
+  status,
+  startedAt,
+  finishedAt,
+  result = null,
+  error = null,
+  target = 'cli',
+}) {
+  const ranAt = admin.firestore.Timestamp.fromDate(startedAt);
+  const finished = admin.firestore.Timestamp.fromDate(finishedAt);
+  const normalized = status === 'failed' ? 'failed' : status === 'skipped' ? 'skipped' : 'ok';
+  const entry = {
+    status: normalized,
+    ranAt,
+    finishedAt: finished,
+    durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+    // A failed run keeps no result summary; skipped/ok runs keep theirs.
+    result: normalized === 'failed' || result === undefined ? null : result,
+    error: error ? String((error && error.message) || error).slice(0, 500) : null,
+    target,
+  };
+
+  await db
+    .collection(STATUS_COLLECTION)
+    .doc(STATUS_DOC)
+    .set({ [name]: entry, updatedAt: finished }, { merge: true });
+
+  return entry;
+}
+
+/**
+ * Runs one job and records its outcome, so a cron failure is visible in
+ * Firestore instead of only in the workflow log. The status write never hides
+ * the job's own error: if the write itself fails, the job error still wins.
+ */
+async function runJobWithStatus({ name, runner, db, admin, target = 'cli', clock = () => new Date() }) {
+  const startedAt = clock();
+
+  try {
+    const result = await runner();
+    const status = result && result.status === 'skipped' ? 'skipped' : 'ok';
+    await recordJobStatus({ db, admin, name, status, startedAt, finishedAt: clock(), result, target });
+    return result;
+  } catch (error) {
+    try {
+      await recordJobStatus({
+        db,
+        admin,
+        name,
+        status: 'failed',
+        startedAt,
+        finishedAt: clock(),
+        error,
+        target,
+      });
+    } catch (statusError) {
+      console.error(`KRISHNA jobs: could not record the failed ${name} run — ${statusError}`);
+    }
+    throw error;
+  }
+}
+
 module.exports = {
   readYouTubeSettings,
   runVideoRefresh,
   runForecastJob,
   runFreshnessMonitor,
+  recordJobStatus,
+  runJobWithStatus,
 };

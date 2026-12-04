@@ -22,6 +22,36 @@ Rate board khud script se publish hota hai — `npm run seed:rates -- --file rat
 (validation wahi jo `publishRates` callable mein hai). App rates sirf Firestore se
 padhti hai, isliye free plan par bhi rate cards chalte hain.
 
+## Cron chal raha hai ya nahi — `systemJobs/latest`
+
+Har job ke baad `runJob.js` ek chhota status merge karta hai, doc **`systemJobs/latest`**:
+
+```json
+{
+  "forecast": {
+    "status": "ok",                 // ok | skipped | failed
+    "ranAt": "Timestamp",
+    "finishedAt": "Timestamp",
+    "durationMs": 4310,
+    "result": { "status": "no_published_rates", "boardsRead": 0 },
+    "error": null,                  // failed par asli message (500 chars tak)
+    "target": "github-actions"      // ya "cli" (local `npm run job:*`)
+  },
+  "video": { /* ... */ },
+  "monitor": { /* ... */ },
+  "updatedAt": "Timestamp"
+}
+```
+
+Isse ek hi jagah dikh jaata hai ki cron sach mein chal raha hai: `ranAt` refresh ho raha
+hona chahiye, aur koi bhi chup-chaap fail hua job `status: "failed"` + `error` ke saath
+wahan dikhega (GitHub Actions ka run bhi fail dikhega, par Firestore entry tab bhi banti
+hai jab workflow poori tarah nahi gira).
+
+Console: Firestore → `systemJobs` → `latest`. Job ka naam hi field hai (`video` /
+`forecast` / `monitor`), isliye app ko `systemJobs` padhne ki zaroorat nahi — ye sirf
+admin ke liye hai.
+
 ## Setup (ek baar)
 
 1. **Service-account key** — Firebase console → Project settings → Service accounts

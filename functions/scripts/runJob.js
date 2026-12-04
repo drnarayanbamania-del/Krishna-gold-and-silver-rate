@@ -17,6 +17,10 @@
  *   node scripts/runJob.js monitor     # freshness check    → rateMonitorLogs
  *   node scripts/runJob.js all         # all three, in that order
  *
+ * After each job it merges the outcome into `systemJobs/latest.<job>`:
+ * { status: ok|skipped|failed, ranAt, finishedAt, durationMs, result, error,
+ *   target: github-actions|cli }. Inspect that document to confirm the cron ran.
+ *
  * Credentials: `--key <service-account.json>`, or the file's JSON in
  * FIREBASE_SERVICE_ACCOUNT (how GitHub Actions passes it), or
  * GOOGLE_APPLICATION_CREDENTIALS, or serviceAccountKey.json in the repo root
@@ -27,7 +31,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const { runVideoRefresh, runForecastJob, runFreshnessMonitor } = require('../jobs');
+const {
+  runVideoRefresh,
+  runForecastJob,
+  runFreshnessMonitor,
+  runJobWithStatus,
+} = require('../jobs');
 
 const PROJECT_ID = 'krishna-golds';
 const JOBS = ['video', 'forecast', 'monitor'];
@@ -140,11 +149,16 @@ async function main() {
     forecast: () => runForecastJob({ db, admin }),
     monitor: () => runFreshnessMonitor({ db, admin }),
   };
+  // Where this run came from, so systemJobs/latest shows whether the cron or a
+  // manual `npm run job:*` wrote the entry.
+  const target = process.env.GITHUB_ACTIONS === 'true' ? 'github-actions' : 'cli';
 
   const selected = requested === 'all' ? JOBS : [requested];
   for (const name of selected) {
     console.log(`\n▶ ${name}`);
-    const result = await runners[name]();
+    // Every run writes systemJobs/latest.<job> { status, ranAt, result } — a
+    // silent cron failure therefore shows up as status: "failed" with its error.
+    const result = await runJobWithStatus({ name, runner: runners[name], db, admin, target });
     console.log(`✔ ${name}: ${JSON.stringify(result)}`);
     if (result && result.status === 'skipped' && result.reason === 'no-api-key') {
       console.log('::warning::YOUTUBE_API_KEY is not set; the video refresh had nothing to pick from.');
