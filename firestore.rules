@@ -42,6 +42,12 @@ service cloud.firestore {
             && request.resource.data.city.size() <= 60);
     }
 
+    // The client may stamp its own createdAt, but only as a real timestamp.
+    function validCreatedAt() {
+      return !('createdAt' in request.resource.data)
+        || request.resource.data.createdAt is timestamp;
+    }
+
     function validProfileFields() {
       return validDisplayName() && validPhone() && validLanguage() && validCity();
     }
@@ -66,7 +72,8 @@ service cloud.firestore {
       allow create: if isOwner(uid)
         && request.resource.data.keys().hasOnly(
              ['displayName', 'phone', 'language', 'city', 'createdAt'])
-        && validProfileFields();
+        && validProfileFields()
+        && validCreatedAt();
 
       allow update: if isOwner(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(ownerWritableFields())
