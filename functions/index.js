@@ -13,6 +13,7 @@ const { deliverAlert, readAlertConfig } = require('./rateAlerter');
 const { buildForecast } = require('./forecast');
 const { readAiConfig, writeAiNarrative } = require('./aiNarrative');
 const { fetchMarketContext } = require('./marketData');
+const { findTrendingGoldVideo } = require('./youtubeTrending');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -24,6 +25,7 @@ const SCHEMA_VERSION = 1;
 // (functions/.env or functions/.env.<projectId>), never from the source tree.
 const alertConfig = readAlertConfig();
 const aiConfig = readAiConfig();
+const youtubeApiKey = (process.env.YOUTUBE_API_KEY || '').trim();
 
 /**
  * Publishes the KRISHNA Indore rate board.
@@ -125,6 +127,59 @@ exports.publishRates = onCall(async (request) => {
  * outcome is also written to Cloud Logging at ERROR severity, so a log-based
  * policy remains a useful second channel, not the only one.
  */
+/**
+ * Refreshes the video shown on the Rates tab.
+ *
+ * Runs daily at 07:00 IST, searches the last 7 days of Hindi gold/silver
+ * prediction videos ordered by view count, drops anything whose title is not
+ * about a metal + a prediction, and writes the most-watched one (Hindi titles
+ * get a 1.4x boost) to `appContent/goldVideo` as `source: "auto"`.
+ *
+ * A manually pinned video always wins: if the document exists with any other
+ * `source` value (or none), this job logs and leaves it alone, so the owner can
+ * pin one video for as long as they like. Without `YOUTUBE_API_KEY` the job
+ * skips and the app keeps showing the current/default video.
+ */
+exports.refreshGoldVideo = onSchedule(
+  { schedule: 'every day 07:00', timeZone: 'Asia/Kolkata', retryCount: 1 },
+  async () => {
+    const ref = db.collection('appContent').doc('goldVideo');
+    const existingSnapshot = await ref.get();
+    const existing = existingSnapshot.exists ? existingSnapshot.data() || {} : null;
+
+    if (existing && existing.source && existing.source !== 'auto') {
+      console.log(`KRISHNA video: manual pin (${existing.source}) is set; skipping the daily trending refresh.`);
+      return;
+    }
+
+    const result = await findTrendingGoldVideo({ apiKey: youtubeApiKey });
+    if (!result.ok) {
+      console.warn(`KRISHNA video: trending refresh skipped — ${result.error}${result.skipped ? ' Set YOUTUBE_API_KEY in functions/.env.' : ''}`);
+      return;
+    }
+
+    const now = admin.firestore.Timestamp.now();
+    await ref.set(
+      {
+        title: result.video.title.slice(0, 120),
+        url: result.video.url,
+        videoId: result.video.videoId,
+        channelTitle: result.video.channelTitle,
+        viewCount: result.video.viewCount,
+        publishedAt: result.video.publishedAt,
+        source: 'auto',
+        query: result.query,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+
+    console.log(
+      `KRISHNA video: trending pick "${result.video.title}" (${result.video.channelTitle || 'unknown channel'}, ${result.video.viewCount} views) → ${result.video.url}`,
+    );
+  },
+);
+
 /**
  * Rebuilds the 3–7 day outlook in `rateForecasts/latest`.
  *

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.FirebaseApp
@@ -89,8 +90,8 @@ class MainActivity : ComponentActivity() {
     var historyLoaded by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf<String?>(null) }
     var forecast by remember { mutableStateOf<RateForecast?>(null) }
-    var videoTitle by remember { mutableStateOf("गोल्ड प्राइस प्रेडिक्शन · लेटेस्ट वीडियो") }
-    var videoUrl by remember { mutableStateOf(YOUTUBE_GOLD_SEARCH) }
+    var videoTitle by remember { mutableStateOf("गोल्ड प्राइस प्रेडिक्शन · एक्सपर्ट का अनुमान") }
+    var videoUrl by remember { mutableStateOf(YOUTUBE_GOLD_VIDEO) }
     DisposableEffect(Unit) {
         var registration: ListenerRegistration? = null
         var historyRegistration: ListenerRegistration? = null
@@ -167,9 +168,8 @@ class MainActivity : ComponentActivity() {
                         snap.getString("disclaimer") ?: "",
                     )
                 }
-            // Optional pinned video: appContent/goldVideo { title, url }. Without the
-            // document the card opens YouTube's latest results for "gold price
-            // prediction today hindi", so the link is never dead or outdated.
+            // Pinned video: appContent/goldVideo { title, url }. Without the document
+            // the card opens the verified default video above, never a search list.
             videoRegistration = FirebaseFirestore.getInstance().collection("appContent").document("goldVideo")
                 .addSnapshotListener { snap, error ->
                     if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
@@ -365,7 +365,7 @@ class MainActivity : ComponentActivity() {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color=Color.White, fontWeight=FontWeight.Bold, fontSize=13.sp)
+            Text(title, color=Color.White, fontWeight=FontWeight.Bold, fontSize=13.sp, maxLines=2, overflow=TextOverflow.Ellipsis)
             Text("YouTube पर देखें — क्लिक करने पर वीडियो चलेगा", color=Muted, fontSize=10.sp)
         }
         Text("›", color=Gold, fontSize=20.sp)
@@ -509,10 +509,12 @@ private val IstZone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
 private fun istFormat(pattern:String):SimpleDateFormat = SimpleDateFormat(pattern, Locale("en","IN")).apply { timeZone = IstZone }
 
 /**
- * Fallback when no video is pinned in `appContent/goldVideo`: YouTube's search
- * results for the latest Hindi gold-prediction videos, so the link stays fresh.
+ * Default gold-prediction video when `appContent/goldVideo` is not set (verified
+ * public on 2026-12-04: News18 MP Chhattisgarh, Hindi, expert gold outlook).
+ * Opening a watch URL makes the YouTube app play the video directly; pin a newer
+ * one any time by writing `appContent/goldVideo { title, url }` in Firestore.
  */
-private const val YOUTUBE_GOLD_SEARCH = "https://www.youtube.com/results?search_query=gold+price+prediction+today+hindi"
+private const val YOUTUBE_GOLD_VIDEO = "https://www.youtube.com/watch?v=pzqooWfIhM4"
 
 private const val DEFAULT_RISK_NOTE =
     "यह अनुमान बाज़ार जोखिम (market risk) पर आधारित है और भाव कभी भी बदल सकते हैं। KRISHNA Gold & Silver किसी भाव की गारंटी नहीं देता। यह निवेश सलाह नहीं है।"

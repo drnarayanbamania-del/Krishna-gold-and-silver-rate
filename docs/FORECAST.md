@@ -66,6 +66,61 @@ use karein, ya `gcloud scheduler jobs run` se scheduler job trigger karein.
 
 Rules: `rateForecasts/{docId}` world-readable, client write band.
 
+## Gold prediction video card
+
+Rates tab par `GoldVideoCard` ek **asli video** kholta hai (search results nahi).
+Default video app code mein hai:
+
+```kotlin
+// MainActivity.kt
+private const val YOUTUBE_GOLD_VIDEO = "https://www.youtube.com/watch?v=pzqooWfIhM4"
+```
+
+(News18 MP Chhattisgarh, Hindi, expert gold outlook — 2026-12-04 ko public verify kiya.)
+Click par `Intent.ACTION_VIEW` chalta hai, isliye YouTube app installed ho to video
+seedha app mein play hota hai; warna browser. Thumbnail app ke andar nahi chalti,
+video YouTube par khulti hai.
+
+### Roz ka trending video (auto)
+
+`refreshGoldVideo` scheduled function **roz 07:00 IST** par chalta hai:
+
+1. YouTube Data API v3 `search.list` — query `gold price prediction hindi`, last **7 din**,
+   `order=viewCount`, `videoDuration=medium` (Shorts/live skip), `regionCode=IN`.
+2. `videos.list` — asli view counts.
+3. Code mein filter: title mein **metal** (gold/silver/सोना/चांदी) + **prediction/rate intent**
+   hona chahiye; Hindi title ko 1.4x boost; sabse zyada views wala jeetta hai.
+4. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai — app
+   ka card turant naya video kholne lagta hai (koi APK rebuild nahi).
+
+Chahiye sirf ek key: Google Cloud console → **YouTube Data API v3** enable karo →
+Credentials → API key → `functions/.env.krishna-golds` mein `YOUTUBE_API_KEY=...` →
+`firebase deploy --only functions`. Ek run ~101 quota units leta hai (free limit 10,000/day).
+Key na ho, API fail ho ya koi relevant video na mile to job chup-chaap skip karta hai aur
+purana video chalta rehta hai (koi galat video nahi lagti).
+
+**Manual pin hamesha jeetta hai:** console se `appContent/goldVideo` mein `url` + `title`
+likho aur `source` field **na** daalo (ya `source: "manual"` rakho). Job `source: "auto"`
+ko chhod kar kisi bhi doc ko overwrite nahi karta. Dobara auto par laana ho to `source`
+ko `auto` kar do ya field hata do.
+
+### Koi specific video pin karna (build ke bina)
+
+1. Firebase console → Firestore → collection **`appContent`** → document **`goldVideo`**
+   (na ho to "Add document" se banao, ID exactly `goldVideo`).
+2. Do fields, dono type **string**:
+   - `url` = `https://www.youtube.com/watch?v=<VIDEO_ID>`
+   - `title` = jo card par dikhana hai, e.g. `गोल्ड प्राइस प्रेडिक्शन · 8 दिसंबर`
+3. Save. App ka snapshot listener turant uthata hai — **naya APK banane ki zaroorat nahi**.
+
+Rules `appContent` ko public-read / client-write-deny rakhte hain, isliye ye doc
+sirf console ya Admin SDK se likha ja sakta hai (app se nahi). Koi purana link
+hatana ho to `url` ko naye video ka link se badal do; document delete karne par
+app default video par wapas aa jata hai.
+
+Video ID kahan se: YouTube par video kholo → URL ka `v=` wala part, e.g.
+`https://www.youtube.com/watch?v=pzqooWfIhM4` → ID `pzqooWfIhM4`.
+
 ## Aaj ka rate kyun nahi dikh raha
 
 4 Dec 2026 ko check kiya: project `krishna-golds` mein

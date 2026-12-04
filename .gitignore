@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Firebase Admin service account keys (used only by the one-off admin-claim script)
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+
 # Local Firebase CLI state
 .firebase/
 firebase-debug.log
