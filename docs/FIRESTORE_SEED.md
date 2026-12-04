@@ -1,0 +1,76 @@
+# Firestore seed script
+
+`functions/scripts/seedFirestore.js` un documents ko bharta hai jo app aur scheduled
+functions padhte hain — Android app ya callable invoke kiye bina. Ye script server
+credentials se chalta hai, isliye **kabhi app ke andar nahi** jata.
+
+## Kya likhta hai
+
+| Command | Documents |
+| --- | --- |
+| `video` | `appContent/goldVideo` — `title`, `url`, `videoId`, `thumbnailUrl`, `source`, `updatedAt` |
+| `rates` | `publicRates/current` + `rateHistory/{rateDate}_{session}` + `adminAuditLogs` (ek transaction mein) |
+| `status` | kuch likhta nahi — `publicRates/current`, latest `rateHistory` aur `appContent/goldVideo` print karta hai |
+
+## Credentials
+
+1. Firebase console → **Project settings** → **Service accounts** → **Generate new private key**.
+2. File ko repo root mein `serviceAccountKey.json` naam se rakhein (git-ignored) **ya**
+   path `--key` se dein **ya** `GOOGLE_APPLICATION_CREDENTIALS` set karein.
+3. `cd functions && npm install` (firebase-admin isi se aata hai).
+
+Bina credentials ke sirf `--dry-run` chalta hai — kuch bhi write nahi hota.
+
+## Video pin karna
+
+```bash
+cd functions
+node scripts/seedFirestore.js video \
+  --url "https://www.youtube.com/watch?v=pzqooWfIhM4" \
+  --title "गोल्ड प्राइस प्रेडिक्शन · एक्सपर्ट का अनुमान" \
+  --dry-run          # pehle dekho, phir bina --dry-run chalao
+```
+
+- `thumbnailUrl` na dein to `https://img.youtube.com/vi/<id>/mqdefault.jpg` khud ban jata hai.
+- `source` default **`manual`** hai, isliye daily `refreshGoldVideo` is doc ko overwrite
+  nahi karega. Auto-trending wapas chahiye to `--source auto` dein.
+- Sirf `youtube.com/watch`, `m.youtube.com`, `music.youtube.com` aur `youtu.be` ke
+  **https** links accept hote hain.
+
+## Pehla rate board publish karna
+
+Rates file khud banayein (script koi price nahi banata):
+
+```json
+{
+  "rateDate": "2026-12-04",
+  "session": "PM",
+  "rates": [
+    { "id": "gold-24k", "name": "Gold 24K", "buy": 0, "sell": 0, "unit": "₹/10g" }
+  ]
+}
+```
+
+`buy`/`sell` mein asli numbers daalein (0 nahi — script reject karta hai), phir:
+
+```bash
+node scripts/seedFirestore.js rates --file ../rates.json --dry-run
+node scripts/seedFirestore.js rates --file ../rates.json
+```
+
+Validation wahi hai jo `publishRates` callable mein hai (`functions/rateValidation.js`):
+asli date, future date nahi, `AM`/`PM`/`FULL_DAY`, 1–20 rows, unique id, positive price,
+unit `₹/10g` ya `₹/kg`; same date+session dobara publish nahi hota aur purana board naye
+ko overwrite nahi karta.
+
+## Status dekhna
+
+```bash
+node scripts/seedFirestore.js status
+```
+
+## Tests
+
+`cd functions && npm test` — `functions/test/seedScript.test.js` argument parsing,
+URL validation, dry-run output aur galat rates file (zero price, duplicate id, galat
+session) reject hone ki assertions chalata hai, bina Firestore ya network ke.

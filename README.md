@@ -74,6 +74,7 @@ Locally the build cannot be run on the current machine: there is no JDK, no Andr
 ## Documentation
 
 - [Indore rates plan](docs/INDORE_RATES_PLAN.md) — current direction, data contract, proposed design
+- [Firestore seed script](docs/FIRESTORE_SEED.md) — `appContent/goldVideo` aur pehla rate board credentials se likhna (`functions/scripts/seedFirestore.js`)
 - [Forecast method and deploy](docs/FORECAST.md) — 3–7 day outlook, inputs, AI commentary, and why today's rate is missing
 - [Indore finalization status](docs/INDORE_FINALIZATION_STATUS.md) — what is done, what remains before release
 - Superseded background: [IBJA provider plan](docs/IBJA_PROVIDER_IMPLEMENTATION_PLAN.md), [IBJA source audit](docs/IBJA_SOURCE_AUDIT.md), [IBJA finalization status](docs/IBJA_FINALIZATION_STATUS.md)
