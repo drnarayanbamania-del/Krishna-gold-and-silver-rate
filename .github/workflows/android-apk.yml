@@ -2,7 +2,7 @@ name: Build KRISHNA Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [feature/indore-auto-rates]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,7 @@ jobs:
         run: |
           unzip -o app.zip -d .
           unzip -o functions.zip -d .
+          cp ci/app.build.gradle.kts app/build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f functions/index.js

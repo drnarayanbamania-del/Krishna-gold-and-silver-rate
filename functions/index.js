@@ -1,0 +1,259 @@
+'use strict';
+
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const admin = require('firebase-admin');
+const {
+  ValidationError,
+  compareBoards,
+  validatePublishRequest,
+} = require('./rateValidation');
+const { evaluateBoard } = require('./rateMonitor');
+const { deliverAlert, readAlertConfig } = require('./rateAlerter');
+
+admin.initializeApp();
+const db = admin.firestore();
+
+const SOURCE = 'KRISHNA_INDORE';
+const SCHEMA_VERSION = 1;
+
+// Read once per instance; ALERT_WEBHOOK_URL comes from the function environment
+// (functions/.env or functions/.env.<projectId>), never from the source tree.
+const alertConfig = readAlertConfig();
+
+/**
+ * Publishes the KRISHNA Indore rate board.
+ *
+ * Admin only: the caller must hold the server-managed custom claim `admin === true`.
+ * Writes `publicRates/current` (the board the app displays) and an immutable
+ * `rateHistory/{rateDate}_{session}` snapshot, plus an audit record. All three
+ * happen in one transaction, so the app can never read a current board that has
+ * no matching history entry.
+ */
+exports.publishRates = onCall(async (request) => {
+  if (!request.auth || request.auth.token.admin !== true) {
+    throw new HttpsError('permission-denied', 'Admin access required.');
+  }
+
+  let payload;
+  try {
+    payload = validatePublishRequest(request.data);
+  } catch (error) {
+    if (error instanceof ValidationError) throw new HttpsError(error.code, error.message);
+    throw error;
+  }
+
+  const { rateDate, session, rates, docId } = payload;
+  const publishedAt = admin.firestore.Timestamp.now();
+
+  const record = {
+    rateDate,
+    session,
+    rates,
+    source: SOURCE,
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: publishedAt,
+    enteredBy: request.auth.uid,
+  };
+
+  const historyRef = db.collection('rateHistory').doc(docId);
+  const currentRef = db.collection('publicRates').doc('current');
+  const auditRef = db.collection('adminAuditLogs').doc();
+
+  await db.runTransaction(async (transaction) => {
+    const [historySnapshot, currentSnapshot] = await Promise.all([
+      transaction.get(historyRef),
+      transaction.get(currentRef),
+    ]);
+
+    if (historySnapshot.exists) {
+      throw new HttpsError(
+        'already-exists',
+        `A ${session} board for ${rateDate} is already published as ${docId}.`,
+      );
+    }
+
+    if (currentSnapshot.exists && compareBoards({ rateDate, session }, currentSnapshot.data()) < 0) {
+      const current = currentSnapshot.data() || {};
+      throw new HttpsError(
+        'failed-precondition',
+        `Cannot publish ${rateDate} ${session}: the current board is ${current.rateDate} ${current.session}, which is newer.`,
+      );
+    }
+
+    transaction.set(historyRef, record);
+    transaction.set(currentRef, record);
+    transaction.set(auditRef, {
+      action: 'publishRates',
+      actorUid: request.auth.uid,
+      rateDate,
+      session,
+      docId,
+      rateCount: rates.length,
+      productIds: rates.map((rate) => rate.id),
+      createdAt: publishedAt,
+    });
+  });
+
+  return {
+    ok: true,
+    docId,
+    rateDate,
+    session,
+    rateCount: rates.length,
+    publishedAt: publishedAt.toDate().toISOString(),
+  };
+});
+
+/**
+ * Read-only freshness monitor.
+ *
+ * Reads `publicRates/current` and its `rateHistory/{rateDate}_{session}` snapshot,
+ * compares them against the IST clock, and records the result in `rateMonitorLogs`.
+ * It never writes a rate: the only documents it creates are monitor logs and a
+ * one-per-issue-per-day alert marker.
+ *
+ * Alerts are delivered by code: each newly raised issue is POSTed to the webhook
+ * configured in `ALERT_WEBHOOK_URL` (Slack/Discord/Google Chat/any JSON endpoint)
+ * and marked `delivered: true` in its alert document. An issue whose delivery
+ * failed is retried on the next 30-minute run until the webhook accepts it, and
+ * a missing webhook is reported instead of silently dropping the alert. The same
+ * outcome is also written to Cloud Logging at ERROR severity, so a log-based
+ * policy remains a useful second channel, not the only one.
+ */
+exports.rateFreshnessMonitor = onSchedule(
+  { schedule: 'every 30 minutes', timeZone: 'Asia/Kolkata', retryCount: 0 },
+  async () => {
+    const now = new Date();
+    const currentSnapshot = await db.collection('publicRates').doc('current').get();
+    const current = currentSnapshot.exists ? currentSnapshot.data() : null;
+
+    let snapshot = null;
+    if (current && typeof current.rateDate === 'string' && typeof current.session === 'string') {
+      const docId = `${current.rateDate}_${current.session}`;
+      const historySnapshot = await db.collection('rateHistory').doc(docId).get();
+      snapshot = historySnapshot.exists ? historySnapshot.data() : null;
+    }
+
+    const result = evaluateBoard({ current, snapshot, now });
+    const runAt = admin.firestore.Timestamp.now();
+    const runId = `${result.istDate.replace(/-/g, '')}-${result.istTime.replace(':', '')}`;
+    const logs = db.collection('rateMonitorLogs');
+
+    const context = {
+      istDate: result.istDate,
+      istTime: result.istTime,
+      freshness: result.freshness,
+      expectedSession: result.expectedSession,
+      rateDate: current && current.rateDate ? current.rateDate : null,
+      session: current && current.session ? current.session : null,
+      label: alertConfig.label || null,
+    };
+
+    // One alert document per issue per IST day, so a 30-minute schedule cannot spam.
+    // Each document also carries its delivery state, which makes delivery retryable:
+    // an issue already delivered today is skipped, one that failed is retried.
+    const raised = [];
+    const delivered = [];
+    const undelivered = [];
+
+    for (const issue of result.issues) {
+      if (!issue.alert) continue;
+
+      const alertRef = logs.doc(`alert-${result.istDate}-${issue.code}`);
+      const existingSnapshot = await alertRef.get();
+      const existing = existingSnapshot.exists ? existingSnapshot.data() || {} : null;
+
+      if (existing && existing.delivered === true) continue;
+
+      if (!existing) {
+        try {
+          await alertRef.create({
+            kind: 'alert',
+            code: issue.code,
+            message: issue.message,
+            istDate: result.istDate,
+            istTime: result.istTime,
+            freshness: result.freshness,
+            expectedSession: result.expectedSession,
+            rateDate: context.rateDate,
+            session: context.session,
+            runAt,
+            delivered: false,
+            deliveryAttempts: 0,
+          });
+          raised.push(issue);
+        } catch (error) {
+          // code 6 = ALREADY_EXISTS: a concurrent run created it first; it owns delivery.
+          if (error && error.code === 6) continue;
+          throw error;
+        }
+      }
+
+      const attempts = Number(existing && existing.deliveryAttempts) + 1 || 1;
+      const outcome = await deliverAlert({ config: alertConfig, issue, context });
+
+      await alertRef.set(
+        {
+          deliveryAttempts: Number.isFinite(attempts) ? attempts : 1,
+          delivered: outcome.ok === true,
+          deliveredAt: outcome.ok ? admin.firestore.Timestamp.now() : null,
+          deliveryChannel: outcome.channel || null,
+          lastDeliveryError: outcome.ok ? null : outcome.error || 'Unknown delivery failure.',
+        },
+        { merge: true },
+      );
+
+      if (outcome.ok) delivered.push(issue);
+      else undelivered.push({ issue, error: outcome.error, skipped: outcome.skipped === true });
+    }
+
+    await logs.doc(runId).set({
+      kind: 'run',
+      istDate: result.istDate,
+      istTime: result.istTime,
+      freshness: result.freshness,
+      expectedSession: result.expectedSession,
+      waiting: result.waiting,
+      rateDate: current && current.rateDate ? current.rateDate : null,
+      session: current && current.session ? current.session : null,
+      status: result.issues.some((issue) => issue.alert) ? 'alert' : 'ok',
+      issues: result.issues.map((issue) => ({ code: issue.code, message: issue.message })),
+      alertChannel: alertConfig.url ? alertConfig.channel : 'none',
+      alertsRaised: raised.map((issue) => issue.code),
+      alertsDelivered: delivered.map((issue) => issue.code),
+      alertsUndelivered: undelivered.map((entry) => ({
+        code: entry.issue.code,
+        error: entry.error || 'Unknown delivery failure.',
+      })),
+      runAt,
+    });
+
+    if (undelivered.length > 0) {
+      console.error(
+        `KRISHNA rate freshness alert NOT DELIVERED (${result.istDate} ${result.istTime} IST): ${undelivered
+          .map((entry) => `${entry.issue.code} — ${entry.error}`)
+          .join(' | ')}${alertConfig.url ? '' : ' Set ALERT_WEBHOOK_URL in functions/.env to receive alerts.'}`,
+      );
+    } else if (raised.length > 0 || delivered.length > 0) {
+      console.error(
+        `KRISHNA rate freshness alert delivered via ${alertConfig.channel} (${result.istDate} ${result.istTime} IST): ${(
+          raised.length > 0 ? raised : delivered
+        )
+          .map((issue) => `${issue.code} — ${issue.message}`)
+          .join(' | ')}`,
+      );
+    } else if (result.issues.some((issue) => issue.alert)) {
+      console.warn(
+        `KRISHNA rate freshness still failing (${result.istDate} ${result.istTime} IST): ${result.issues
+          .filter((issue) => issue.alert)
+          .map((issue) => issue.code)
+          .join(', ')} — already alerted and delivered today.`,
+      );
+    } else {
+      console.log(
+        `KRISHNA rate board ${result.freshness} (${result.istDate} ${result.istTime} IST, expected ${result.expectedSession}).`,
+      );
+    }
+  },
+);

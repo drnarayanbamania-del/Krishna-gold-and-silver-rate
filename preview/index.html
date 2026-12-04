@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>KRISHNA — UI preview (mirror of MainActivity.kt)</title>
+<style>
+  :root{
+    --navy:#071A35; --navy2:#102B50; --gold:#D9AE55; --goldlight:#F4D996;
+    --surface:#10233F; --inner:#17335A; --green:#18A558; --muted:#9EACC0; --bar:#06142A;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#040d1d;color:#fff;font-family:"Segoe UI",system-ui,sans-serif;
+       display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 12px 40px}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:760px}
+  .controls button{background:#122a49;color:#cfe0f5;border:1px solid #23456f;border-radius:999px;
+       padding:7px 12px;font-size:12px;cursor:pointer}
+  .controls button.on{background:var(--gold);color:#071a35;border-color:var(--gold);font-weight:700}
+  .hint{max-width:760px;color:#7f92ad;font-size:11.5px;text-align:center;line-height:1.5}
+  .phone{width:390px;height:812px;background:var(--navy);border-radius:26px;overflow:hidden;
+       border:1px solid #1d3a5e;display:flex;flex-direction:column;box-shadow:0 18px 60px #0008}
+  .header{background:var(--navy2);padding:16px 18px;display:flex;align-items:center;gap:10px}
+  .crown{width:42px;height:42px;border-radius:50%;background:#d9ae5524;color:var(--gold);
+       display:flex;align-items:center;justify-content:center;font-size:22px}
+  /* Same 3D wordmark as BrandWordmark() in MainActivity.kt: gold gradient face
+     plus two extruded dark layers (CSS drop-shadows) for depth. */
+  .brand b{display:block;font-family:Georgia,"Times New Roman",serif;font-size:25px;line-height:1.15;
+       letter-spacing:3.5px;font-weight:900;
+       background:linear-gradient(180deg,#FFFBE8 0%,#F7DFA6 35%,#D9AE55 62%,#8A6522 100%);
+       -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
+       filter:drop-shadow(1px 1px 0 #7C5A1B) drop-shadow(2px 2px 0 #4A3410) drop-shadow(0 3px 6px rgba(0,8,20,.6))}
+  .brand span{display:block;color:var(--muted);font-size:9px;letter-spacing:1.2px}
+  .brand{flex:1}
+  .badge{padding:6px 10px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap}
+  .badge.live{background:#18a55829;color:#65E6A0}
+  .badge.stale{background:#b7791f38;color:#FFC46B}
+  .badge.missing{background:#8e2a2238;color:#FF8A80}
+  .stamp{display:block;color:var(--muted);font-size:9px;text-align:right;margin-top:4px}
+  .body{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--surface);border-radius:18px;padding:16px}
+  .label{color:var(--muted);font-size:11px;letter-spacing:1.5px}
+  .h1{font-size:21px;font-weight:700;margin:6px 0 8px}
+  .src{display:flex;align-items:center;gap:7px;color:var(--goldlight);font-size:10px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--gold)}
+  .sub{color:var(--muted);font-size:10px;margin-top:2px}
+  .rowhead{display:flex;justify-content:space-between;color:var(--gold);font-size:11px;font-weight:700}
+  .rate{background:var(--surface);border-radius:14px;padding:14px;display:flex;align-items:center;gap:14px}
+  .rate .nm{flex:1}
+  .rate .nm b{font-size:14px;display:block}
+  .rate .nm span{color:var(--muted);font-size:10px}
+  .col{text-align:right;min-width:96px}
+  .col small{display:block;color:var(--muted);font-size:9px}
+  .col b{font-size:15px}
+  .buy b{color:var(--goldlight)} .sell b{color:#fff}
+  .note{color:var(--muted);font-size:11px;line-height:1.45}
+  .goldnote{color:var(--goldlight);font-size:11px;line-height:1.4}
+  input{width:100%;background:#0b1b31;border:1px solid #2a4b74;border-radius:8px;color:#fff;
+        padding:13px 12px;font-size:14px;margin-bottom:10px}
+  input::placeholder{color:#6d8099}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+  .chip{border:1px solid #33557f;border-radius:999px;padding:7px 14px;font-size:12px;color:#cfe0f5;
+        background:transparent;cursor:pointer;white-space:nowrap}
+  .chip.on{background:var(--gold);color:#071a35;border-color:var(--gold);font-weight:700}
+  .total{background:var(--surface);border-radius:18px;padding:20px}
+  .total .big{color:var(--goldlight);font-size:28px;font-weight:900;margin-top:6px}
+  .boardhead{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .boardhead b{color:var(--goldlight);font-size:13px}
+  .boardhead span{color:var(--muted);font-size:10px}
+  .inner{background:var(--inner);border-radius:10px;padding:10px 12px;margin-top:8px;
+         display:flex;align-items:center;gap:10px;font-size:12px}
+  .inner .nm{flex:1} .inner .nm span{color:var(--muted);font-size:9px;display:block}
+  .nav{display:flex;background:var(--bar);color:var(--gold)}
+  .nav div{flex:1;text-align:center;padding:10px 0 12px;font-size:10px;color:#8fa2ba;cursor:pointer}
+  .nav div.on{color:var(--gold);font-weight:700}
+  .nav i{display:block;font-size:17px;font-style:normal;margin-bottom:2px}
+  .info{background:var(--surface);border-radius:12px;padding:14px}
+  .info small{color:var(--muted);font-size:10px;display:block}
+  .info b{font-weight:500;font-size:13px}
+  h3{color:var(--gold);font-size:18px;margin:0}
+  .sw{color:#7f92ad;font-size:11px;margin-bottom:6px}
+</style>
+</head>
+<body>
+  <div class="controls" id="scenarios"></div>
+  <p class="hint">HTML mirror of <code>MainActivity.kt</code> — same colours, layout and freshness/purity logic.
+    Ye compiled Android app nahi hai (JDK/SDK nahi hai), sirf visual preview. Rate values SAMPLE hain.</p>
+
+  <div class="phone">
+    <div class="header">
+      <div class="crown">♛</div>
+      <div class="brand"><b>KRISHNA</b><span>GOLD &amp; SILVER LIVE RATES</span></div>
+      <div>
+        <span class="badge" id="badge">● LIVE · PM</span>
+        <span class="stamp" id="stamp" style="display:none"></span>
+      </div>
+    </div>
+    <div class="body" id="body"></div>
+    <div class="nav" id="nav">
+      <div data-tab="0" class="on"><i>⌂</i>Rates</div>
+      <div data-tab="1"><i>÷</i>Calculator</div>
+      <div data-tab="2"><i>◷</i>History</div>
+      <div data-tab="3"><i>⚙</i>Settings</div>
+    </div>
+  </div>
+
+<script>
+const S = {
+  navy:'#071A35', gold:'#D9AE55', goldlight:'#F4D996', surface:'#10233F',
+  inner:'#17335A', muted:'#9EACC0'
+};
+// Cutoff: PM session expected from 12:00 IST, same constant as Kotlin.
+const PM_SESSION_START_MINUTE_IST = 12 * 60;
+
+const SAMPLE_BOARD = [
+  ['gold999','GOLD 999','₹/10g',7_120.5,7_168.0],
+  ['gold995','GOLD 995','₹/10g',7_090.0,7_135.5],
+  ['gold916','GOLD 916','₹/10g',6_523.0,6_566.0],
+  ['gold750','GOLD 750','₹/10g',5_340.0,5_376.0],
+  ['gold585','GOLD 585','₹/10g',4_165.0,4_193.0],
+  ['silver999','SILVER 999','₹/kg',92_400.0,93_150.0]
+];
+
+// Preview scenarios: what publicRates/current would look like.
+const SCENARIOS = {
+  live:      { label:'LIVE · PM (today)',      rateDate:'today',  session:'PM',  updated:'today 16:05' },
+  amStale:   { label:'STALE · AM after 12:00', rateDate:'today',  session:'AM',  updated:'today 09:40' },
+  legacy:    { label:'legacy board (no session)', rateDate:'today', session:'', updated:'today 09:40' },
+  old:       { label:'STALE (yesterday PM)',   rateDate:'yesterday', session:'PM', updated:'yesterday 17:10' },
+  missing:   { label:'NO RATE TODAY',          rateDate:null,     session:null, updated:null }
+};
+const HISTORY = [
+  { date:'2026-12-04', session:'PM', when:'04 Dec 2026, 04:05 PM' },
+  { date:'2026-12-04', session:'AM', when:'04 Dec 2026, 09:40 AM' },
+  { date:'2026-12-03', session:'PM', when:'03 Dec 2026, 05:10 PM' }
+];
+
+let scenario = 'live';
+let tab = 0;
+let purity = '916';
+let grams = '10';
+let price = '';
+
+function isoToday(){
+  // IST calendar date, same basis as the Kotlin helper.
+  return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+}
+function istMinutes(){
+  const p = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
+  const h = +(p.find(x=>x.type==='hour').value), m = +(p.find(x=>x.type==='minute').value);
+  return h*60+m;
+}
+function resolveDate(v){
+  if (!v) return null;
+  if (v !== 'today' && v !== 'yesterday') return v;
+  const d = new Date();
+  if (v === 'yesterday') d.setDate(d.getDate() - 1);
+  return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+}
+function freshnessOf(rateDate, session){
+  if (!rateDate) return 'MISSING';
+  if (resolveDate(rateDate) !== isoToday()) return 'STALE';
+  const label = (session||'').trim().toUpperCase();
+  const isPmBoard = label === 'PM' || label === 'FULL_DAY';
+  return (!isPmBoard && istMinutes() >= PM_SESSION_START_MINUTE_IST) ? 'STALE' : 'LIVE';
+}
+function money(v){
+  return new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v);
+}
+function purityFactor(p){ return (+p || 999) / 999; }
+function ratesHTML(){
+  return SAMPLE_BOARD.map(([id,name,unit,buy,sell])=>`
+    <div class="rate">
+      <div class="nm"><b>${name}</b><span>${unit}</span></div>
+      <div class="col buy"><small>BUY</small><b>${buy>0?money(buy):'—'}</b></div>
+      <div class="col sell"><small>SELL</small><b>${sell>0?money(sell):'—'}</b></div>
+    </div>`).join('');
+}
+function historyRows(){
+  return SAMPLE_BOARD.map(([,name,unit,buy,sell])=>`
+    <div class="inner">
+      <div class="nm">${name}<span>${unit}</span></div>
+      <div class="col buy"><small>BUY</small><b>${buy>0?money(buy):'—'}</b></div>
+      <div class="col sell"><small>SELL</small><b>${sell>0?money(sell):'—'}</b></div>
+    </div>`).join('');
+}
+
+function render(){
+  const sc = SCENARIOS[scenario];
+  const fresh = freshnessOf(sc.rateDate, sc.session);
+  const badge = document.getElementById('badge');
+  const stamp = document.getElementById('stamp');
+  const tag = (fresh==='MISSING' || !sc.session) ? '' : ' · ' + sc.session;
+  badge.className = 'badge ' + (fresh==='LIVE'?'live':fresh==='STALE'?'stale':'missing');
+  badge.textContent = fresh==='LIVE' ? '● LIVE'+tag : fresh==='STALE' ? '● STALE'+tag : '● NO RATE TODAY';
+  if (fresh==='STALE'){ stamp.style.display='block'; stamp.textContent = sc.updated; }
+  else stamp.style.display='none';
+
+  const src = sc.rateDate ? 'KRISHNA · Indore' : 'No rate published yet';
+  const last = sc.updated ? sc.updated : 'no published rate yet';
+  const b = document.getElementById('body');
+
+  if (tab===0){
+    b.innerHTML = `
+      <div class="card">
+        <div class="label">BULLION MARKET</div>
+        <div class="h1">Today's Gold &amp; Silver</div>
+        <div class="src"><span class="dot"></span>${src}</div>
+        <div class="sub">Last update: ${last}${sc.session? ' · '+sc.session : ''}</div>
+      </div>
+      <div class="rowhead"><span>PRODUCT</span><span>BUY / SELL (₹)</span></div>
+      ${ratesHTML()}
+      <div class="note">Note: Rates are published by KRISHNA (Indore) and exclude GST, making charges and wastage. Verify before trading.</div>`;
+  } else if (tab===1){
+    const g = parseFloat(grams), p = parseFloat(price);
+    const total = (!isNaN(g) && !isNaN(p)) ? money(g*p/10*purityFactor(purity)) : '—';
+    b.innerHTML = `
+      <h3>GOLD CALCULATOR</h3>
+      <div>
+        <div class="sub" style="margin-bottom:6px">Weight (grams)</div>
+        <input id="grams" value="${grams}" inputmode="decimal" />
+        <div class="sub" style="margin-bottom:6px">Gold 999 rate per 10g (₹)</div>
+        <input id="price" value="${price}" inputmode="decimal" placeholder="Enter today's 999 rate" />
+        <div class="sw">Gold purity</div>
+        <div class="chips">${['999','995','916','750','585'].map(x=>`<button class="chip ${purity===x?'on':''}" data-p="${x}">${x}</button>`).join('')}</div>
+      </div>
+      <div class="total">
+        <div class="label">ESTIMATED METAL VALUE</div>
+        <div class="big">${total}</div>
+        <div class="sub">Excludes GST, making charges and wastage</div>
+      </div>
+      <div class="goldnote">Kotlin mein same: purity factor = purity / 999, aur empty price par total "—".</div>`;
+    document.getElementById('grams').oninput = e => { grams = e.target.value; render(); };
+    document.getElementById('price').oninput = e => { price = e.target.value; render(); };
+    b.querySelectorAll('.chip').forEach(c => c.onclick = () => { purity = c.dataset.p; render(); });
+  } else if (tab===2){
+    b.innerHTML = `
+      <div><h3>RATE HISTORY</h3><div class="sub">Immutable session snapshots, newest first.</div></div>
+      ${HISTORY.map(h=>`
+        <div class="card" style="padding:14px;border-radius:16px">
+          <div class="boardhead"><b>${h.date} · ${h.session}</b><span>${h.when}</span></div>
+          ${historyRows()}
+        </div>`).join('')}
+      <div class="goldnote">Snapshots are written with the current board in one transaction, so this list never re-shows today's live cards as history. (Sample boards.)</div>`;
+  } else {
+    b.innerHTML = `
+      <h3>SETTINGS</h3>
+      <div class="info"><small>Data connection</small><b>${src}</b></div>
+      <div class="info"><small>Last update</small><b>${last}</b></div>
+      <div class="info"><small>Language</small><b>Hindi / English — UI foundation</b></div>
+      <div class="info"><small>Backend</small><b>Firebase Authentication + Firestore</b></div>
+      <div class="info"><small>API security</small><b>Keys must stay in Cloud Functions secrets</b></div>
+      <div class="note">Admin rate editing is protected by Firebase custom claims and server-side rules; configure an admin account before enabling it.</div>`;
+  }
+
+  document.querySelectorAll('#nav div').forEach(d=>{
+    d.classList.toggle('on', +d.dataset.tab === tab);
+    d.onclick = () => { tab = +d.dataset.tab; render(); };
+  });
+}
+
+const controls = document.getElementById('scenarios');
+Object.entries(SCENARIOS).forEach(([key,val])=>{
+  const btn = document.createElement('button');
+  btn.textContent = val.label;
+  btn.onclick = () => { scenario = key; paintControls(); render(); };
+  btn.dataset.key = key;
+  controls.appendChild(btn);
+});
+function paintControls(){
+  [...controls.children].forEach(b => b.classList.toggle('on', b.dataset.key === scenario));
+}
+paintControls();
+render();
+</script>
+</body>
+</html>

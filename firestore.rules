@@ -1,17 +1,94 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Fields a user may set on their own profile document. Anything else — role,
+    // admin, isAdmin, claims, uid, createdAt (after creation) — is rejected by the
+    // hasOnly() checks below. Privileges come from server-managed custom claims only.
+    function ownerWritableFields() {
+      return ['displayName', 'phone', 'language', 'city'];
+    }
+
+    function validDisplayName() {
+      return !('displayName' in request.resource.data)
+        || (request.resource.data.displayName is string
+            && request.resource.data.displayName.size() <= 80);
+    }
+
+    function validPhone() {
+      return !('phone' in request.resource.data)
+        || (request.resource.data.phone is string
+            && request.resource.data.phone.size() <= 20);
+    }
+
+    function validLanguage() {
+      return !('language' in request.resource.data)
+        || (request.resource.data.language is string
+            && request.resource.data.language.size() <= 8);
+    }
+
+    function validCity() {
+      return !('city' in request.resource.data)
+        || (request.resource.data.city is string
+            && request.resource.data.city.size() <= 60);
+    }
+
+    function validProfileFields() {
+      return validDisplayName() && validPhone() && validLanguage() && validCity();
+    }
+
+    // Published rate board: world-readable, writable only by the Admin SDK
+    // (publishRates). The data is KRISHNA's own Indore board, not a licensed feed.
     match /publicRates/{docId} {
       allow read: if true;
-      allow write: if false; // Only trusted Cloud Functions/Admin SDK may publish market rates.
+      allow write: if false;
     }
+
+    // Immutable published snapshots, one per business date and session.
     match /rateHistory/{entryId} {
       allow read: if true;
       allow write: if false;
     }
+
+    // Own profile only, and only the fields below may change.
     match /users/{uid} {
-      allow read, create, update: if request.auth != null && request.auth.uid == uid;
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(
+             ['displayName', 'phone', 'language', 'city', 'createdAt'])
+        && validProfileFields();
+
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(ownerWritableFields())
+        && validProfileFields();
+
       allow delete: if false;
+    }
+
+    // Server-written audit trail; no client access.
+    match /adminAuditLogs/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Server-written freshness monitor output (run log + one alert marker per
+    // issue per day). Read-only monitor: it never touches the rate collections.
+    match /rateMonitorLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Reserved for future provider runs; no client access.
+    match /providerRuns/{runId} {
+      allow read, write: if false;
     }
   }
 }
