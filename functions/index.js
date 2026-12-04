@@ -16,6 +16,7 @@ const { fetchMarketContext } = require('./marketData');
 const {
   findTrendingGoldVideo,
   parseChannelAllowlist,
+  youtubeGuardWarning,
   DEFAULT_MIN_VIEWS: YOUTUBE_DEFAULT_MIN_VIEWS,
 } = require('./youtubeTrending');
 
@@ -169,6 +170,12 @@ exports.refreshGoldVideo = onSchedule(
       console.log(`KRISHNA video: manual pin (${existing.source}) is set; skipping the daily trending refresh.`);
       return;
     }
+
+    const guardWarning = youtubeGuardWarning({
+      minViews: youtubeMinViews,
+      allowedChannels: youtubeAllowedChannels,
+    });
+    if (guardWarning) console.warn(`KRISHNA video: ${guardWarning}`);
 
     const result = await findTrendingGoldVideo({
       apiKey: youtubeApiKey,

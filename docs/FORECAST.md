@@ -104,6 +104,10 @@ dark tile + play badge hi rehta hai — card khali nahi dikhta.
      badhte hain. List khaali chhod do to koi channel filter nahi, sirf views floor.
    Dono ke baad bhi koi video na bache to job chup-chaap skip karta hai aur purana
    video chalta rehta hai — galat/spam video kabhi nahi lagti.
+   Jab `YOUTUBE_ALLOWED_CHANNELS` set nahi hota, run ka log saaf **warning** deta hai
+   (`YOUTUBE_ALLOWED_CHANNELS is not set — the spam guard is only the 5000-view
+   floor…`), taaki pata rahe ki sirf views floor chal raha hai aur channel filter
+   band hai.
 5. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai —
    `title`, `url`, `videoId`, `thumbnailUrl`, views, channel, `updatedAt` — app ka
    card turant naya video aur uski thumbnail dikhane lagta hai (koi APK rebuild nahi).

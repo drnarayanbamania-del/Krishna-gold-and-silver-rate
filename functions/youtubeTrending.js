@@ -98,6 +98,21 @@ function isAllowedChannel(video, allowedChannels = []) {
 }
 
 /**
+ * Message for the refresh log when no channel allowlist is configured, so it is
+ * obvious that only the view floor is guarding against spam. Null when channels
+ * are allowlisted (nothing to warn about).
+ */
+function youtubeGuardWarning({ minViews = DEFAULT_MIN_VIEWS, allowedChannels = [] } = {}) {
+  const allowlist = parseChannelAllowlist(allowedChannels);
+  if (allowlist.length > 0) return null;
+  const floor = Number(minViews) > 0 ? Number(minViews) : 0;
+  return (
+    'YOUTUBE_ALLOWED_CHANNELS is not set — the spam guard is only the ' +
+    `${floor}-view floor, so any channel above it can still be picked.`
+  );
+}
+
+/**
  * Picks the best candidate from search items + a stats map.
  * Pure, so it can be tested without the network.
  *
@@ -254,6 +269,7 @@ module.exports = {
   thumbnailOf,
   parseChannelAllowlist,
   isAllowedChannel,
+  youtubeGuardWarning,
   QUERY,
   MAX_RESULTS,
   DEFAULT_DAYS,
