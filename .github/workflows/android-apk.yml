@@ -3,10 +3,15 @@ name: Build KRISHNA Android APK
 on:
   push:
     branches: [main, feature/indore-auto-rates]
+    tags: ['v*', 'apk-*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag for the APK (blank = apk-<short sha>)
+        required: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -54,3 +59,46 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # Actions artifacts expire after 14 days. A release asset keeps a permanent
+      # download link: pushes that carry a v*/apk-* tag, and manual runs, publish one.
+      # Plain branch pushes only attach the 14-day artifact.
+      - name: Work out the release tag
+        id: release
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"
+          elif [ "${GITHUB_REF}" != "${GITHUB_REF#refs/tags/}" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="apk-$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $tag"
+
+      - name: Publish the APK as a release asset
+        if: steps.release.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: KRISHNA Gold & Silver ${{ steps.release.outputs.tag }} (debug APK)
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: app/build/outputs/apk/debug/app-debug.apk
+          body: |
+            Debug APK built by CI from `${{ github.sha }}` — not a Play Store release.
+
+            - `applicationId`: `com.krishna.bullion`, versionName `1.0.0`, versionCode `1`
+            - `minSdk` 24 (Android 7.0+), `targetSdk` 35; debug-signed (v2 signature)
+            - Asset: `app-debug.apk` (same file the workflow's artifact holds)
+
+            **Install:** download the APK, allow install from unknown sources, tap it — or
+            `adb install -r app-debug.apk`.
+
+            **Rates:** live Indore rates appear only after a board is published to
+            `publicRates/current` (Actions → *Publish rate board*). Until then the app shows
+            `—` and `● NO RATE TODAY`.
+
+            **Video:** pin a card via Actions → *Pin gold video*.

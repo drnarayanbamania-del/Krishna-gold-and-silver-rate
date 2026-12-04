@@ -69,6 +69,19 @@ Option A is the current decision. Only real published values may be shown — ne
 
 The GitHub Actions workflow extracts `app.zip` and `functions.zip`, copies `ci/app.build.gradle.kts` over `app/build.gradle.kts`, and runs `gradle --no-daemon :app:assembleDebug`. That file currently reads identically to `app/build.gradle.kts`, so the override is a no-op — but no build has been executed, and a debug APK is not a signed production release.
 
+**Permanent APK download (release asset).** Every run also keeps a 14-day Actions artifact, which is
+too short to share. So a push carrying a `v*` / `apk-*` tag, or a manual **Run workflow**, publishes
+the same `app-debug.apk` as an asset on a pre-release named after that tag (manual runs without a tag
+use `apk-<short sha>`):
+
+```
+git tag v1.0.0-debug && git push origin v1.0.0-debug
+→ https://github.com/drnarayanbamania-del/Krishna-gold-and-silver-rate/releases/download/v1.0.0-debug/app-debug.apk
+```
+
+Plain branch pushes only attach the expiring artifact, so routine commits do not create releases.
+Re-running a build for an existing tag overwrites that tag's asset, so the link stays stable.
+
 Locally the build cannot be run on the current machine: there is no JDK, no Android SDK and no `firebase` CLI. Only the Node source was verified (`node --check` on `functions/index.js`, `rateMonitor.js`, `rateValidation.js`, `rateAlerter.js`, `forecast.js`, `marketData.js` and `aiNarrative.js`; 19 assertion checks over the alert module against a fake `fetch`; and forecast assertions against live Yahoo Finance closes plus synthetic boards, covering the contract, the rupee-anchor, the no-published-rates and the no-market-data paths). The Kotlin changes in `app/src/main/java/com/krishna/bullion/MainActivity.kt` were statically reviewed only, never compiled, the deployed schedules were never run, and no AI commentary has been produced yet (no key configured).
 
 ## UI preview on localhost
