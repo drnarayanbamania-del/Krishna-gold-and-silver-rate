@@ -1,0 +1,84 @@
+name: Scheduled jobs
+
+# Free-plan replacement for Cloud Functions schedules: the Spark plan cannot
+# deploy functions, so GitHub Actions runs the same job code (functions/jobs.js)
+# through functions/scripts/runJob.js with a service account.
+#
+# Required repository secret:
+#   FIREBASE_SERVICE_ACCOUNT  full service-account JSON (Firebase console →
+#                             Project settings → Service accounts → Generate new private key)
+# Optional secrets: YOUTUBE_API_KEY, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_CHANNEL,
+#                   ALERT_WEBHOOK_TOKEN, AI_API_KEY, AI_BASE_URL, AI_MODEL
+# Optional variables: YOUTUBE_MIN_VIEWS, YOUTUBE_ALLOWED_CHANNELS, ALERT_LABEL
+#
+# Times are UTC. 07:00 IST = 01:30 UTC.
+
+on:
+  schedule:
+    - cron: '30 1 * * *' # daily video refresh (07:00 IST)
+    - cron: '15 */6 * * *' # 3–7 day outlook, every 6 hours
+    - cron: '5 */2 * * *' # freshness monitor, every 2 hours
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Which job to run
+        type: choice
+        options: [all, video, forecast, monitor]
+        default: all
+
+concurrency:
+  group: krishna-jobs
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Run job
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: functions
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install functions dependencies
+        run: npm ci
+
+      - name: Pick the job for this trigger
+        id: plan
+        shell: bash
+        run: |
+          case "${{ github.event.schedule }}" in
+            '30 1 * * *') echo "job=video" >> "$GITHUB_OUTPUT" ;;
+            '15 */6 * * *') echo "job=forecast" >> "$GITHUB_OUTPUT" ;;
+            '5 */2 * * *') echo "job=monitor" >> "$GITHUB_OUTPUT" ;;
+            *) echo "job=${{ inputs.job || 'all' }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Run the job
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YOUTUBE_MIN_VIEWS: ${{ vars.YOUTUBE_MIN_VIEWS }}
+          YOUTUBE_ALLOWED_CHANNELS: ${{ vars.YOUTUBE_ALLOWED_CHANNELS }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          ALERT_WEBHOOK_CHANNEL: ${{ secrets.ALERT_WEBHOOK_CHANNEL }}
+          ALERT_WEBHOOK_TOKEN: ${{ secrets.ALERT_WEBHOOK_TOKEN }}
+          ALERT_LABEL: ${{ vars.ALERT_LABEL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT}" ]; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT secret is missing, so the job cannot write to Firestore. Add it under Settings → Secrets and variables → Actions (see docs/FREE_PLAN_JOBS.md)."
+            exit 1
+          fi
+          node scripts/runJob.js "${{ steps.plan.outputs.job }}"

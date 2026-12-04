@@ -8,7 +8,11 @@
     "test": "node --test test/",
     "seed:video": "node scripts/seedFirestore.js video",
     "seed:rates": "node scripts/seedFirestore.js rates",
-    "seed:status": "node scripts/seedFirestore.js status"
+    "seed:status": "node scripts/seedFirestore.js status",
+    "job:video": "node scripts/runJob.js video",
+    "job:forecast": "node scripts/runJob.js forecast",
+    "job:monitor": "node scripts/runJob.js monitor",
+    "job:all": "node scripts/runJob.js all"
   },
   "dependencies": { "firebase-admin": "^13.4.0", "firebase-functions": "^6.4.0" }
 }
