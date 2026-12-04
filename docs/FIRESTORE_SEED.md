@@ -63,6 +63,27 @@ asli date, future date nahi, `AM`/`PM`/`FULL_DAY`, 1–20 rows, unique id, posit
 unit `₹/10g` ya `₹/kg`; same date+session dobara publish nahi hota aur purana board naye
 ko overwrite nahi karta.
 
+## GitHub Actions se publish (free plan)
+
+Free (Spark) plan par `publishRates` callable deploy nahi hota, aur laptop par
+credentials rakhna optional hona chahiye. Isliye ek manual workflow hai:
+`.github/workflows/publish-rates.yml`.
+
+1. Repo root mein apni **`rates.json`** rakhein aur commit karein (shape upar wala hi hai —
+   asli numbers, 0 nahi).
+2. GitHub repo → **Actions** → **Publish rate board** → **Run workflow**:
+   - `file` = `rates.json` (default)
+   - `dry_run` = ✅ sirf validate karna ho to; publish ke liye uncheck
+3. Workflow pehle **validate** karta hai (bina credentials, kuch likhe bina), secret
+   check karta hai, phir script chala kar board publish karta hai aur output job
+   summary mein dikhata hai.
+
+Zaroori secret: **`FIREBASE_SERVICE_ACCOUNT`** (service-account JSON ka poora content).
+Workflow usse runner ke temp folder mein rakhta hai aur last step mein delete kar deta
+hai — key repo mein kabhi nahi aati. Validation fail (future date, zero price,
+duplicate id, galat session) ya same date+session ka board pehle se maujood ho to kuch
+nahi likha jata aur workflow fail dikhata hai.
+
 ## Status dekhna
 
 ```bash

@@ -1,0 +1,94 @@
+name: Publish rate board
+
+# Manual publishing without the publishRates callable: on the free (Spark) plan
+# that callable is not deployed, and the seed script needed credentials on the
+# owner's laptop. This workflow runs the same script on GitHub with the service
+# account kept in a repository secret.
+#
+# It writes (in one transaction): publicRates/current, rateHistory/{date}_{session}
+# and an adminAuditLogs entry. Validation is the publishRates validation itself —
+# a future date, a zero price, a duplicate id or an unknown session is rejected
+# before anything is written. An existing board for the same date+session is never
+# overwritten, and an older board never replaces a newer one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: Rates JSON path, relative to the repo root
+        required: true
+        default: rates.json
+      dry_run:
+        description: Validate only (write nothing)
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-rates
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish rates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the board being published
+        run: |
+          set -euo pipefail
+          file="${{ inputs.file }}"
+          if [ ! -f "$file" ]; then
+            echo "::error::Rates file '$file' is not in the repo. Add it (or point the input at the right path) — see docs/FIRESTORE_SEED.md."
+            exit 1
+          fi
+          echo "• file: $file"
+          cat "$file"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install functions dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Validate the rates file
+        run: node functions/scripts/seedFirestore.js rates --file "${{ inputs.file }}" --dry-run
+
+      - name: Check the service-account secret
+        if: ${{ !inputs.dry_run }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT}" ]; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT secret is missing, so nothing can be written. Add it under Settings → Secrets and variables → Actions → New repository secret, or re-run with dry_run checked."
+            exit 1
+          fi
+          # Keep the key out of the workspace; the runner is discarded afterwards
+          # and the file is removed in a later step in any case.
+          umask 077
+          printf '%s' "${FIREBASE_SERVICE_ACCOUNT}" > "$RUNNER_TEMP/service-account.json"
+          echo "• service account: $RUNNER_TEMP/service-account.json"
+
+      - name: Publish the board
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          node functions/scripts/seedFirestore.js rates \
+            --file "${{ inputs.file }}" \
+            --key "$RUNNER_TEMP/service-account.json" | tee publish.log
+          {
+            echo "### Rate board published"
+            echo '```'
+            cat publish.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the service-account key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/service-account.json"
