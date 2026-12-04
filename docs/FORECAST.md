@@ -131,6 +131,11 @@ spaces ignore). Isliye YouTube par channel ka exact naam dekh kar likho. Ek baar
 allowlist lagane ke baad naya trusted channel bhi usi line mein add karna hoga,
 warna us channel ka video card par nahi aayega.
 
+Filters aur warning ke tests repo mein hain — `cd functions && npm test` (Node ka
+built-in test runner, koi extra install nahi): `functions/test/videoFilters.test.js`
+(minimum views, allowlist by naam/@handle/channel id, parse) aur
+`functions/test/videoGuardWarning.test.js` (allowlist missing hone par warning).
+
 **Manual pin hamesha jeetta hai:** console se `appContent/goldVideo` mein `url` + `title`
 likho aur `source` field **na** daalo (ya `source: "manual"` rakho). Job `source: "auto"`
 ko chhod kar kisi bhi doc ko overwrite nahi karta. Dobara auto par laana ho to `source`
