@@ -30,7 +30,7 @@ jobs:
         run: |
           unzip -o app.zip -d .
           unzip -o functions.zip -d .
-          cp app/build.gradle.kts app/build.gradle.kts
+          cp ci/app.build.gradle.kts app/build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f functions/index.js
