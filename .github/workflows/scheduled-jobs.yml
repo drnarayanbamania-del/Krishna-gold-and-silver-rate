@@ -7,24 +7,37 @@ name: Scheduled jobs
 # Required repository secret:
 #   FIREBASE_SERVICE_ACCOUNT  full service-account JSON (Firebase console →
 #                             Project settings → Service accounts → Generate new private key)
-# Optional secrets: YOUTUBE_API_KEY, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_CHANNEL,
-#                   ALERT_WEBHOOK_TOKEN, AI_API_KEY, AI_BASE_URL, AI_MODEL
-# Optional variables: YOUTUBE_MIN_VIEWS, YOUTUBE_ALLOWED_CHANNELS, ALERT_LABEL
+# Optional secrets: YOUTUBE_API_KEY, METALS_DEV_API_KEY (IBJA rates),
+#                   ALERT_WEBHOOK_URL, ALERT_WEBHOOK_CHANNEL, ALERT_WEBHOOK_TOKEN,
+#                   AI_API_KEY, AI_BASE_URL, AI_MODEL
+# Optional variables: YOUTUBE_MIN_VIEWS, YOUTUBE_ALLOWED_CHANNELS, ALERT_LABEL,
+#                     METALS_DEV_BASE_URL, METALS_DEV_CURRENCY, METALS_DEV_UNIT
 #
-# Times are UTC. 07:00 IST = 01:30 UTC.
+# Times are UTC; IST is UTC+5:30.
+#   30 1  → 07:00 IST  video
+#   15 7  → 12:45 IST  IBJA AM board
+#   15 13 → 18:45 IST  IBJA PM board
+#   15 */6 → every 6 hours  forecast
+#   5 */2  → every 2 hours  freshness monitor
 
 on:
   schedule:
     - cron: '30 1 * * *' # daily video refresh (07:00 IST)
+    - cron: '15 7 * * *' # IBJA AM board (12:45 IST)
+    - cron: '15 13 * * *' # IBJA PM board (18:45 IST)
     - cron: '15 */6 * * *' # 3–7 day outlook, every 6 hours
     - cron: '5 */2 * * *' # freshness monitor, every 2 hours
   workflow_dispatch:
     inputs:
       job:
-        description: Which job to run
+        description: Which job to run (all = video, forecast, monitor)
         type: choice
-        options: [all, video, forecast, monitor]
+        options: [all, rates, video, forecast, monitor]
         default: all
+      dry_run:
+        description: rates only — fetch and print the IBJA board, write nothing
+        type: boolean
+        default: false
 
 concurrency:
   group: krishna-jobs
@@ -57,6 +70,8 @@ jobs:
         run: |
           case "${{ github.event.schedule }}" in
             '30 1 * * *') echo "job=video" >> "$GITHUB_OUTPUT" ;;
+            '15 7 * * *') echo "job=rates" >> "$GITHUB_OUTPUT" ;;
+            '15 13 * * *') echo "job=rates" >> "$GITHUB_OUTPUT" ;;
             '15 */6 * * *') echo "job=forecast" >> "$GITHUB_OUTPUT" ;;
             '5 */2 * * *') echo "job=monitor" >> "$GITHUB_OUTPUT" ;;
             *) echo "job=${{ inputs.job || 'all' }}" >> "$GITHUB_OUTPUT" ;;
@@ -68,6 +83,10 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_MIN_VIEWS: ${{ vars.YOUTUBE_MIN_VIEWS }}
           YOUTUBE_ALLOWED_CHANNELS: ${{ vars.YOUTUBE_ALLOWED_CHANNELS }}
+          METALS_DEV_API_KEY: ${{ secrets.METALS_DEV_API_KEY }}
+          METALS_DEV_BASE_URL: ${{ vars.METALS_DEV_BASE_URL }}
+          METALS_DEV_CURRENCY: ${{ vars.METALS_DEV_CURRENCY }}
+          METALS_DEV_UNIT: ${{ vars.METALS_DEV_UNIT }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           ALERT_WEBHOOK_CHANNEL: ${{ secrets.ALERT_WEBHOOK_CHANNEL }}
           ALERT_WEBHOOK_TOKEN: ${{ secrets.ALERT_WEBHOOK_TOKEN }}
@@ -77,8 +96,26 @@ jobs:
           AI_MODEL: ${{ vars.AI_MODEL }}
         run: |
           set -euo pipefail
-          if [ -z "${FIREBASE_SERVICE_ACCOUNT}" ]; then
+          job="${{ steps.plan.outputs.job }}"
+          dry_run="${{ inputs.dry_run }}"
+
+          if [ "$dry_run" = "true" ] && [ "$job" != "rates" ]; then
+            echo "::error::dry_run only applies to the rates job (selected: $job)."
+            exit 1
+          fi
+
+          # A rates dry run only reads the IBJA feed: no Firestore credentials.
+          if [ "$dry_run" != "true" ] && [ -z "${FIREBASE_SERVICE_ACCOUNT}" ]; then
             echo "::error::FIREBASE_SERVICE_ACCOUNT secret is missing, so the job cannot write to Firestore. Add it under Settings → Secrets and variables → Actions (see docs/FREE_PLAN_JOBS.md)."
             exit 1
           fi
-          node scripts/runJob.js "${{ steps.plan.outputs.job }}"
+          if [ "$job" = "rates" ] && [ -z "${METALS_DEV_API_KEY}" ]; then
+            echo "::error::METALS_DEV_API_KEY secret is missing, so the IBJA rates cannot be fetched. Add it under Settings → Secrets and variables → Actions, or run another job."
+            exit 1
+          fi
+
+          if [ "$dry_run" = "true" ]; then
+            node scripts/runJob.js rates --dry-run
+          else
+            node scripts/runJob.js "$job"
+          fi

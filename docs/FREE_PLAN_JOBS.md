@@ -17,11 +17,12 @@ implementation:
 | `video` | `appContent/goldVideo` (`source: auto`, thumbnail ke saath) | roz 07:00 | `refreshGoldVideo` | `.github/workflows/scheduled-jobs.yml` |
 | `forecast` | `rateForecasts/latest` (3–7 din outlook + Hindi reasons) | har 6 ghante | `rateForecastJob` | wahi workflow |
 | `monitor` | `rateMonitorLogs` (freshness + alerts) | har 2 ghante | `rateFreshnessMonitor` | wahi workflow |
+| `rates` | `publicRates/current` + `rateHistory/{date}_{session}` (IBJA board) | roz 12:45 aur 18:45 | _nahi_ | wahi workflow |
 
-Rate board in cron jobs mein se nahi hai — wo **manual** publish hota hai, kyunki price
-numbers insaan bharta hai. Repo root mein committed **`rates.json` template** hai
-(ids `gold999` … `silver999`, prices `0`); usme asli Indore numbers aur publish wale din
-ki IST `rateDate` bharein, phir GitHub Actions se:
+Rate board ke do raste hain: **automatic IBJA job** (neeche) aur **manual board**
+(neeche wala `rates.json` rasta, jab apne Indore numbers daalne hon). Manual raste ke liye
+repo root mein committed **`rates.json` template** hai (ids `gold999` … `silver999`,
+prices `0`); usme asli numbers aur publish wale din ki IST `rateDate` bharein, phir:
 
 - **Actions → Publish rate board → Run workflow** — pehle `dry_run` ✅ se validate
   (kuch likha nahi jayega), phir uncheck karke asli publish. Ek hi transaction mein
@@ -36,6 +37,48 @@ ki IST `rateDate` bharein, phir GitHub Actions se:
 Same `date + session` ka board dobara publish nahi hota, isliye ek baar numbers check
 karke chalayein. App rates sirf Firestore se padhti hai (snapshot listener), isliye
 board likhte hi APK rebuild ke bina cards update ho jate hain.
+
+## Automatic IBJA board — `metals.dev` (roz 12:45 aur 18:45 IST)
+
+`rates` job IBJA ka benchmark board khud publish karta hai. Source: metals.dev ka
+`authority=ibja` endpoint (IBJA — India Bullion and Jewellers Association; wahi benchmark
+jo gold loan/bank software use karte hain). Free plan mein **100 requests/month** milti hain
+– din ke 2 fetch mahine mein ~62, isliye limit ke andar rehta hai. Code:
+`functions/metalsDevRates.js` (fetch + parse) aur `functions/jobs.js` ka
+`runRatesPublish`.
+
+Setup (ek baar):
+
+1. [metals.dev](https://metals.dev/pricing) par free account → API key (card nahi lagta).
+2. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   naam **`METALS_DEV_API_KEY`**. Key chat/code mein kabhi na rakhein.
+3. Pehle **dry-run** dekhein: **Actions → Scheduled jobs → Run workflow**, `job` = `rates`,
+   `dry_run` = ✅. Ye sirf feed fetch karta hai, board print karta hai, kuch likhta nahi —
+   aur ise Firestore credentials ki bhi zaroorat nahi.
+
+Kya likhta hai: 6 rows — `gold999`, `gold995`, `gold916`, `gold750`, `gold585` (₹/10g) aur
+`silver999` (₹/kg), session `AM` ya `PM`. IBJA ek hi benchmark value deta hai, isliye
+**BUY = SELL = IBJA rate** (koi spread nahi banaya jata). Jin purities ke liye feed
+alag number nahi deta, wo 999 se purity ratio se derive hoti hain aur record mein
+`derivedPurities` list ho jati hain; record par `basis: "ibja"` bhi rehta hai.
+
+Skip kab hota hai (kuch likha nahi jata, app purana board `● STALE` dikhata rehta hai):
+
+- **Weekend** — IBJA Sat/Sun publish nahi karta, isliye cron shanivar/ravivar ko skip.
+- **Holiday / session abhi nahi aaya** — feed ka apna `timestamp` aaj (IST) ka nahi hai to
+  skip; kal ka number aaj ka bata kar publish nahi hota.
+- **Sirf AM available hai 15:00 IST ke baad** — aisa board app turant stale dikhata, isliye
+  publish nahi karte.
+- Key missing → **skip**, koi guessed/derived rate nahi.
+
+Limits: session ki taareekh+session dobara publish nahi hoti (validator), isliye 12:45 wala
+run PM board nahi likh sakta. Free plan ki 100 requests khatam ho jayein to job fail hoga
+(workflow red) — `systemJobs/latest.rates` mein error dikh jayega; tab tak app purana board
+dikhata hai. Zyada chahiye to metals.dev Copper ($1.79/month, 2,000 requests).
+
+**Indore vs IBJA:** ye India-wide benchmark hai. Indore Sarafa ka apna local rate isse
+thoda alag ho sakta hai — us case mein manual `rates.json` rasta use karein ya local
+premium pehle tay karein; job khud koi premium nahi jodta.
 
 ## Cron chal raha hai ya nahi — `systemJobs/latest`
 
@@ -54,6 +97,7 @@ Har job ke baad `runJob.js` ek chhota status merge karta hai, doc **`systemJobs/
   },
   "video": { /* ... */ },
   "monitor": { /* ... */ },
+  "rates": { /* ... */ },          // automatic IBJA publish
   "updatedAt": "Timestamp"
 }
 ```

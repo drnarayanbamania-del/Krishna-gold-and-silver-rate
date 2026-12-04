@@ -16,6 +16,7 @@ const {
   runVideoRefresh,
   runForecastJob,
   runFreshnessMonitor,
+  runRatesPublish,
   recordJobStatus,
   runJobWithStatus,
 } = require('../jobs');
@@ -60,6 +61,21 @@ function createDb(initial = {}) {
 
   return {
     store,
+    /** Enough of a transaction for publishBoard: reads through, then writes. */
+    async runTransaction(fn) {
+      const pending = [];
+      const transaction = {
+        async get(ref) {
+          return ref.get();
+        },
+        set(ref, data) {
+          pending.push(ref.set(data));
+        },
+      };
+      const result = await fn(transaction);
+      await Promise.all(pending);
+      return result;
+    },
     collection(name) {
       return {
         doc: (id) => docApi(name, id),
@@ -268,6 +284,159 @@ test('runJobWithStatus: a crash is recorded as failed and still rethrown', async
   assert.equal(entry.status, 'failed');
   assert.equal(entry.result, null);
   assert.match(entry.error, /boom: quota exceeded/);
+});
+
+/** 12:45 IST on Friday 4 Dec 2026, with the IBJA feed dated the same day. */
+const AM_RUN = new Date('2026-12-04T07:15:00.000Z');
+const IBJA_PAYLOAD = {
+  status: 'success',
+  authority: 'ibja',
+  currency: 'INR',
+  unit: 'g',
+  timestamp: '2026-12-04T06:35:00.000Z',
+  rates: { ibja_gold: 12900, ibja_silver: 155 },
+};
+
+function ibjaFetcher(payload = IBJA_PAYLOAD, calls = []) {
+  return async ({ settings }) => {
+    calls.push(settings);
+    return payload;
+  };
+}
+
+test('runRatesPublish: without METALS_DEV_API_KEY it skips instead of guessing', async () => {
+  const db = createDb();
+  let called = false;
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: {},
+    now: AM_RUN,
+    fetchAuthority: async () => {
+      called = true;
+      return IBJA_PAYLOAD;
+    },
+  });
+
+  assert.equal(called, false);
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'no-api-key');
+  assert.equal(db.store.has('publicRates/current'), false);
+});
+
+test('runRatesPublish: weekends are skipped without calling the API', async () => {
+  const db = createDb();
+  const calls = [];
+
+  // Saturday 5 Dec 2026, 12:45 IST.
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: new Date('2026-12-05T07:15:00.000Z'),
+    fetchAuthority: ibjaFetcher(IBJA_PAYLOAD, calls),
+  });
+
+  assert.equal(calls.length, 0);
+  assert.equal(result.reason, 'weekend');
+  assert.equal(db.store.has('publicRates/current'), false);
+});
+
+test('runRatesPublish: a feed dated yesterday (holiday) is skipped, not relabelled', async () => {
+  const db = createDb();
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: AM_RUN,
+    fetchAuthority: ibjaFetcher({ ...IBJA_PAYLOAD, timestamp: '2026-12-03T06:35:00.000Z' }),
+  });
+
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'holiday-or-no-publish');
+  assert.equal(result.dataDate, '2026-12-03');
+  assert.equal(db.store.has('publicRates/current'), false);
+});
+
+test('runRatesPublish: publishes the board through the shared writer', async () => {
+  const db = createDb();
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: AM_RUN,
+    fetchAuthority: ibjaFetcher(),
+  });
+
+  assert.equal(result.status, 'published');
+  assert.equal(result.session, 'AM');
+  assert.equal(result.rateDate, '2026-12-04');
+  assert.equal(result.docId, '2026-12-04_AM');
+
+  const current = db.store.get('publicRates/current');
+  const history = db.store.get('rateHistory/2026-12-04_AM');
+  assert.equal(current.rates.length, 6);
+  assert.equal(current.basis, 'ibja');
+  assert.equal(current.enteredBy, 'runJob:rates');
+  assert.deepEqual(history.rates, current.rates);
+
+  const audits = [...db.store.entries()].filter(([key]) => key.startsWith('adminAuditLogs/'));
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0][1].action, 'publishRatesIbja');
+});
+
+test('runRatesPublish: the same date+session is never published twice', async () => {
+  const db = createDb();
+  const args = {
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: AM_RUN,
+    fetchAuthority: ibjaFetcher(),
+  };
+
+  await runRatesPublish(args);
+  await assert.rejects(runRatesPublish(args), /already published as 2026-12-04_AM/);
+  assert.equal(db.store.get('publicRates/current').rates.length, 6);
+});
+
+test('runRatesPublish: an AM-only feed after the PM cut-off is skipped', async () => {
+  const db = createDb();
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: new Date('2026-12-04T13:15:00.000Z'), // 18:45 IST
+    fetchAuthority: ibjaFetcher({
+      ...IBJA_PAYLOAD,
+      timestamp: '2026-12-04T12:35:00.000Z',
+      rates: { ibja_gold_999_am: 12900, ibja_silver_999_am: 155 },
+    }),
+  });
+
+  assert.equal(result.reason, 'am-only');
+  assert.equal(db.store.has('publicRates/current'), false);
+});
+
+test('runRatesPublish: dry run prints the board and writes nothing', async () => {
+  const db = createDb();
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: AM_RUN,
+    dryRun: true,
+    fetchAuthority: ibjaFetcher(),
+  });
+
+  assert.equal(result.status, 'dry-run');
+  assert.equal(result.rateCount, 6);
+  assert.equal(db.store.size, 0);
 });
 
 test('recordJobStatus: entries merge so one document holds every job', async () => {

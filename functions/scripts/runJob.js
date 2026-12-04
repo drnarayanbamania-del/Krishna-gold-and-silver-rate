@@ -15,7 +15,11 @@
  *   node scripts/runJob.js video       # daily trending video → appContent/goldVideo
  *   node scripts/runJob.js forecast    # 3–7 day outlook   → rateForecasts/latest
  *   node scripts/runJob.js monitor     # freshness check    → rateMonitorLogs
- *   node scripts/runJob.js all         # all three, in that order
+ *   node scripts/runJob.js rates       # IBJA board        → publicRates/current (needs METALS_DEV_API_KEY)
+ *   node scripts/runJob.js all         # video, forecast and monitor, in that order
+ *
+ * `rates --dry-run` fetches the IBJA feed, prints the board it would publish and
+ * writes nothing — no Firestore credentials needed for that mode.
  *
  * After each job it merges the outcome into `systemJobs/latest.<job>`:
  * { status: ok|skipped|failed, ranAt, finishedAt, durationMs, result, error,
@@ -35,21 +39,28 @@ const {
   runVideoRefresh,
   runForecastJob,
   runFreshnessMonitor,
+  runRatesPublish,
   runJobWithStatus,
 } = require('../jobs');
 
 const PROJECT_ID = 'krishna-golds';
-const JOBS = ['video', 'forecast', 'monitor'];
+const JOBS = ['video', 'forecast', 'monitor', 'rates'];
+/** `all` keeps its original meaning: the three jobs that need no market key. */
+const ALL_JOBS = ['video', 'forecast', 'monitor'];
 
 const USAGE = `KRISHNA scheduled jobs (free plan runner)
 
-  node scripts/runJob.js <video|forecast|monitor|all> [--key <service-account.json>]
-      [--project <projectId>]
+  node scripts/runJob.js <video|forecast|monitor|rates|all> [--key <service-account.json>]
+      [--project <projectId>] [--dry-run]
 
 video      daily trending video  → appContent/goldVideo   (needs YOUTUBE_API_KEY)
 forecast   3–7 day outlook       → rateForecasts/latest
 monitor    freshness check       → rateMonitorLogs        (alerts need ALERT_WEBHOOK_URL)
-all        runs all three
+rates      IBJA board            → publicRates/current     (needs METALS_DEV_API_KEY)
+all        runs video, forecast and monitor
+
+--dry-run  rates only: fetches and prints the board, writes nothing and needs no
+           Firestore credentials.
 
 Every job is safe to re-run. Credentials: --key, FIREBASE_SERVICE_ACCOUNT,
 GOOGLE_APPLICATION_CREDENTIALS, or serviceAccountKey.json in the repo root.`;
@@ -61,12 +72,15 @@ function die(message) {
 
 function parseArgs(argv) {
   const valueFlags = new Set(['--key', '--project']);
+  const boolFlags = new Set(['--dry-run']);
   const options = { _: [] };
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--help' || token === '-h') {
       options.help = true;
+    } else if (boolFlags.has(token)) {
+      options[token] = true;
     } else if (valueFlags.has(token)) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith('--')) die(`${token} needs a value.`);
@@ -143,17 +157,32 @@ async function main() {
     die(`Unknown job "${requested}". Run with --help to see the options.`);
   }
 
+  // --dry-run is deliberately limited to `rates`: it is the only job that talks
+  // to a paid data feed, so it is the one worth previewing before it writes.
+  if (options['--dry-run']) {
+    if (requested !== 'rates') {
+      die('--dry-run is only supported for the rates job.');
+    }
+    const result = await runRatesPublish({ env: process.env, dryRun: true });
+    console.log(`\n✔ rates dry run: ${JSON.stringify(result)}`);
+    if (result.status === 'skipped') {
+      console.log(`::notice::rates dry run skipped — ${result.reason}`);
+    }
+    return 0;
+  }
+
   const { admin, db } = connect(options);
   const runners = {
     video: () => runVideoRefresh({ db, admin }),
     forecast: () => runForecastJob({ db, admin }),
     monitor: () => runFreshnessMonitor({ db, admin }),
+    rates: () => runRatesPublish({ db, admin, env: process.env }),
   };
   // Where this run came from, so systemJobs/latest shows whether the cron or a
   // manual `npm run job:*` wrote the entry.
   const target = process.env.GITHUB_ACTIONS === 'true' ? 'github-actions' : 'cli';
 
-  const selected = requested === 'all' ? JOBS : [requested];
+  const selected = requested === 'all' ? ALL_JOBS : [requested];
   for (const name of selected) {
     console.log(`\n▶ ${name}`);
     // Every run writes systemJobs/latest.<job> { status, ranAt, result } — a

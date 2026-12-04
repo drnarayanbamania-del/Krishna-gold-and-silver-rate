@@ -31,15 +31,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const {
-  validatePublishRequest,
-  compareBoards,
-  ValidationError,
-} = require('../rateValidation');
+const { validatePublishRequest, ValidationError } = require('../rateValidation');
+const { publishBoard } = require('../publishBoard');
 
 const PROJECT_ID = 'krishna-golds';
 const SOURCE = 'KRISHNA_INDORE';
-const SCHEMA_VERSION = 1;
 const DEFAULT_VIDEO_TITLE = 'गोल्ड प्राइस प्रेडिक्शन · एक्सपर्ट का अनुमान';
 
 const USAGE = `KRISHNA Firestore seed
@@ -252,56 +248,26 @@ async function seedRates(options) {
   }
 
   const { admin, db, projectId } = connect(options);
-  const publishedAt = admin.firestore.Timestamp.now();
-  const record = {
-    rateDate,
-    session,
-    rates,
-    source: SOURCE,
-    schemaVersion: SCHEMA_VERSION,
-    updatedAt: publishedAt,
-    enteredBy: 'seedFirestore.js',
-  };
 
-  const historyRef = db.collection('rateHistory').doc(docId);
-  const currentRef = db.collection('publicRates').doc('current');
-  const auditRef = db.collection('adminAuditLogs').doc();
-
+  // Same writer the callable and the scheduled IBJA job use, so the rules
+  // (no overwrite of an existing date+session, no older board) cannot drift.
+  let published;
   try {
-    await db.runTransaction(async (transaction) => {
-      const [historySnapshot, currentSnapshot] = await Promise.all([
-        transaction.get(historyRef),
-        transaction.get(currentRef),
-      ]);
-
-      if (historySnapshot.exists) {
-        throw new Error(`A ${session} board for ${rateDate} already exists as ${docId}.`);
-      }
-      if (currentSnapshot.exists && compareBoards({ rateDate, session }, currentSnapshot.data()) < 0) {
-        const current = currentSnapshot.data() || {};
-        throw new Error(
-          `The current board is ${current.rateDate} ${current.session}, which is newer than ${rateDate} ${session}.`,
-        );
-      }
-
-      transaction.set(historyRef, record);
-      transaction.set(currentRef, record);
-      transaction.set(auditRef, {
-        action: 'seedRates',
-        actorUid: 'seedFirestore.js',
-        rateDate,
-        session,
-        docId,
-        rateCount: rates.length,
-        productIds: rates.map((rate) => rate.id),
-        createdAt: publishedAt,
-      });
+    published = await publishBoard({
+      db,
+      admin,
+      payload: { rateDate, session, rates },
+      enteredBy: 'seedFirestore.js',
+      source: SOURCE,
+      action: 'seedRates',
     });
   } catch (error) {
     die(String((error && error.message) || error));
   }
 
-  log(`\n✔ published ${rateDate} ${session} → publicRates/current, rateHistory/${docId} (project ${projectId}).`);
+  log(
+    `\n✔ published ${rateDate} ${session} → publicRates/current, rateHistory/${published.docId} (project ${projectId}).`,
+  );
   log('  Rate rows: ' + rates.map((rate) => `${rate.id}=₹${rate.buy}/${rate.sell}`).join(', '));
 }
 

@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * The three scheduled jobs, written so they can run anywhere a Firestore admin
- * handle exists.
+ * The scheduled jobs (video, forecast, monitor, rates), written so they can run
+ * anywhere a Firestore admin handle exists.
  *
  * `index.js` wraps each one in a Cloud Functions `onSchedule` (needs the Blaze
  * plan). `scripts/runJob.js` calls the very same functions from a plain Node
@@ -27,6 +27,15 @@ const {
   youtubeGuardWarning,
   DEFAULT_MIN_VIEWS,
 } = require('./youtubeTrending');
+const {
+  readMetalsDevSettings,
+  istClock,
+  isWeekend,
+  fetchIbjaAuthority,
+  buildIbjaBoard,
+  authorityIstDate,
+} = require('./metalsDevRates');
+const { publishBoard } = require('./publishBoard');
 
 /**
  * YouTube settings read from the environment.
@@ -325,6 +334,102 @@ async function runFreshnessMonitor({ db, admin, env = process.env, deliver = del
   };
 }
 
+/**
+ * Publishes today's IBJA board, twice a day, from the metals.dev authority feed.
+ *
+ * Guards, in order:
+ *   - no `METALS_DEV_API_KEY` → skip (never a guessed rate);
+ *   - Saturday/Sunday (IST) → skip, IBJA does not publish;
+ *   - the payload's own timestamp is not today (IST) → skip: a holiday or the
+ *     session is not out yet, so the app keeps showing the previous board as
+ *     stale instead of us relabelling yesterday's numbers as today's;
+ *   - only an AM value exists after the PM cut-off → skip rather than publish a
+ *     board the app would immediately mark stale.
+ *
+ * The rows themselves come from buildIbjaBoard: 999/995/916/750/585 gold per
+ * 10 g and silver 999 per kg, BUY = SELL = the IBJA benchmark, with purities the
+ * feed does not carry derived from 999 and listed in `derivedPurities`.
+ *
+ * `dryRun: true` fetches and prints the board (and validates it the same way)
+ * but writes nothing, which is how the workflow's dry-run input works.
+ */
+async function runRatesPublish({
+  db,
+  admin,
+  env = process.env,
+  now = new Date(),
+  dryRun = false,
+  fetchAuthority = fetchIbjaAuthority,
+}) {
+  const settings = readMetalsDevSettings(env);
+  const clock = istClock(now);
+
+  if (!settings.apiKey) {
+    console.warn('KRISHNA rates: METALS_DEV_API_KEY is not set; skipping the automatic IBJA publish.');
+    return { status: 'skipped', reason: 'no-api-key' };
+  }
+
+  if (isWeekend(now)) {
+    console.log(`KRISHNA rates: ${clock.date} is a weekend and IBJA publishes nothing; nothing written.`);
+    return { status: 'skipped', reason: 'weekend', istDate: clock.date };
+  }
+
+  const authority = await fetchAuthority({ settings });
+  const dataDate = authorityIstDate(authority);
+  if (!dataDate) {
+    throw new Error('The IBJA payload has no usable timestamp, so its date cannot be confirmed.');
+  }
+  if (dataDate !== clock.date) {
+    console.log(
+      `KRISHNA rates: the IBJA feed is dated ${dataDate}, not today (${clock.date}) — market holiday or the session is not out yet; nothing written.`,
+    );
+    return { status: 'skipped', reason: 'holiday-or-no-publish', istDate: clock.date, dataDate };
+  }
+
+  const { payload, meta } = buildIbjaBoard({ authority, now });
+  if (payload.session === 'AM' && clock.hour >= 15) {
+    console.log(
+      `KRISHNA rates: only the AM board is available at ${clock.date} ${clock.hour}:${String(clock.minute).padStart(2, '0')} IST; skipping instead of publishing a board the app would mark stale.`,
+    );
+    return { status: 'skipped', reason: 'am-only', istDate: clock.date, dataDate };
+  }
+
+  const summary = {
+    status: dryRun ? 'dry-run' : 'published',
+    rateDate: payload.rateDate,
+    session: payload.session,
+    rateCount: payload.rates.length,
+    basis: meta.basis,
+    derivedPurities: meta.derivedPurities,
+    authorityTimestamp: meta.authorityTimestamp,
+  };
+
+  if (dryRun) {
+    console.log(`KRISHNA rates (dry run — nothing written):\n${JSON.stringify(payload, null, 2)}`);
+    if (meta.derivedPurities.length > 0) {
+      console.log(`  derived from 999 by purity ratio: ${meta.derivedPurities.join(', ')}`);
+    }
+    return summary;
+  }
+
+  const published = await publishBoard({
+    db,
+    admin,
+    payload,
+    enteredBy: 'runJob:rates',
+    action: 'publishRatesIbja',
+    meta,
+  });
+
+  console.log(
+    `KRISHNA rates: published ${payload.rateDate} ${payload.session} → publicRates/current, rateHistory/${published.docId} ` +
+      `(${payload.rates.map((rate) => `${rate.id}=₹${rate.sell}`).join(', ')}; basis ${meta.basis}` +
+      `${meta.derivedPurities.length > 0 ? `; derived ${meta.derivedPurities.join('/')}` : ''}).`,
+  );
+
+  return { ...summary, docId: published.docId };
+}
+
 const STATUS_COLLECTION = 'systemJobs';
 const STATUS_DOC = 'latest';
 
@@ -407,6 +512,7 @@ module.exports = {
   runVideoRefresh,
   runForecastJob,
   runFreshnessMonitor,
+  runRatesPublish,
   recordJobStatus,
   runJobWithStatus,
 };
