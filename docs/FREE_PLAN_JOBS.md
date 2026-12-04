@@ -18,9 +18,24 @@ implementation:
 | `forecast` | `rateForecasts/latest` (3–7 din outlook + Hindi reasons) | har 6 ghante | `rateForecastJob` | wahi workflow |
 | `monitor` | `rateMonitorLogs` (freshness + alerts) | har 2 ghante | `rateFreshnessMonitor` | wahi workflow |
 
-Rate board khud script se publish hota hai — `npm run seed:rates -- --file rates.json`
-(validation wahi jo `publishRates` callable mein hai). App rates sirf Firestore se
-padhti hai, isliye free plan par bhi rate cards chalte hain.
+Rate board in cron jobs mein se nahi hai — wo **manual** publish hota hai, kyunki price
+numbers insaan bharta hai. Repo root mein committed **`rates.json` template** hai
+(ids `gold999` … `silver999`, prices `0`); usme asli Indore numbers aur publish wale din
+ki IST `rateDate` bharein, phir GitHub Actions se:
+
+- **Actions → Publish rate board → Run workflow** — pehle `dry_run` ✅ se validate
+  (kuch likha nahi jayega), phir uncheck karke asli publish. Ek hi transaction mein
+  `publicRates/current`, `rateHistory/{rateDate}_{session}` aur `adminAuditLogs`
+  likhta hai; validation wahi jo `publishRates` callable mein hai. Workflow:
+  `.github/workflows/publish-rates.yml`, steps detail mein
+  [Firestore seed script](FIRESTORE_SEED.md#pehla-rate-board-publish-karna).
+- Laptop par credentials ho to local barabar ka rasta (repo root se):
+  `cd functions && npm run seed:rates -- --file ../rates.json --dry-run`, phir bina
+  `--dry-run`.
+
+Same `date + session` ka board dobara publish nahi hota, isliye ek baar numbers check
+karke chalayein. App rates sirf Firestore se padhti hai (snapshot listener), isliye
+board likhte hi APK rebuild ke bina cards update ho jate hain.
 
 ## Cron chal raha hai ya nahi — `systemJobs/latest`
 
