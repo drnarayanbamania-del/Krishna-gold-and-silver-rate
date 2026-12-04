@@ -18,6 +18,8 @@ const {
   authorityUrl,
   buildIbjaBoard,
   authorityIstDate,
+  resolveSession,
+  timestampIstHour,
 } = require('../metalsDevRates');
 
 /** 12:45 IST on Friday 4 Dec 2026. */
@@ -92,6 +94,46 @@ test('buildIbjaBoard: generic payload becomes ₹/10g and ₹/kg rows', () => {
   assert.equal(silver.unit, '₹/kg');
   assert.equal(silver.buy, 155000);
   assert.equal(meta.basis, 'ibja');
+});
+
+test('buildIbjaBoard: a generic value keeps the session of its own timestamp', () => {
+  // 18:45 IST run, but the feed still holds the 12:05 value: this is an AM board.
+  const stalePm = buildIbjaBoard({ authority: authority({ ibja_gold: 12900, ibja_silver: 155 }), now: PM_RUN });
+  assert.equal(stalePm.payload.session, 'AM');
+
+  // Same clock, but the feed timestamp is after the ~17:00 IST PM poll.
+  const realPm = buildIbjaBoard({
+    authority: authority({ ibja_gold: 12950, ibja_silver: 156 }, '2026-12-04T12:35:00.000Z'),
+    now: PM_RUN,
+  });
+  assert.equal(realPm.payload.session, 'PM');
+  assert.equal(realPm.payload.rates[0].buy, 129500);
+
+  // An unreadable timestamp cannot prove a PM figure, so it stays AM (and the
+  // job then refuses to publish it after noon instead of mislabelling it).
+  const unknown = buildIbjaBoard({
+    authority: authority({ ibja_gold: 12900, ibja_silver: 155 }, 'nonsense'),
+    now: PM_RUN,
+  });
+  assert.equal(unknown.payload.session, 'AM');
+});
+
+test('resolveSession: keys win, then the timestamp, then AM', () => {
+  assert.equal(
+    resolveSession({ rates: { ibja_gold_999_pm: 1, ibja_silver_999_pm: 1 }, timestamp: '2026-12-04T06:35:00.000Z', now: AM_RUN }),
+    'PM',
+  );
+  assert.equal(
+    resolveSession({ rates: { ibja_gold: 1, ibja_silver: 1 }, timestamp: '2026-12-04T06:35:00.000Z', now: PM_RUN }),
+    'AM',
+  );
+  assert.equal(
+    resolveSession({ rates: { ibja_gold: 1, ibja_silver: 1 }, timestamp: '2026-12-04T12:35:00.000Z', now: PM_RUN }),
+    'PM',
+  );
+  assert.equal(resolveSession({ rates: { ibja_gold: 1, ibja_silver: 1 }, now: PM_RUN }), 'AM');
+  assert.equal(timestampIstHour('2026-12-04T12:35:00.000Z'), 18);
+  assert.equal(timestampIstHour('nonsense'), null);
 });
 
 test('buildIbjaBoard: per-purity session keys are used when the feed has them', () => {

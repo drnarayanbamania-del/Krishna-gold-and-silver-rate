@@ -422,6 +422,48 @@ test('runRatesPublish: an AM-only feed after the PM cut-off is skipped', async (
   assert.equal(db.store.has('publicRates/current'), false);
 });
 
+test('runRatesPublish: 18:45 with a generic feed still on the morning value is skipped', async () => {
+  const db = createDb();
+
+  // No _am/_pm keys, and the payload's timestamp is 12:05 IST — an AM figure.
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: new Date('2026-12-04T13:15:00.000Z'), // 18:45 IST
+    fetchAuthority: ibjaFetcher({
+      ...IBJA_PAYLOAD,
+      timestamp: '2026-12-04T06:35:00.000Z',
+      rates: { ibja_gold: 12900, ibja_silver: 155 },
+    }),
+  });
+
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'am-only');
+  assert.equal(db.store.has('publicRates/current'), false);
+});
+
+test('runRatesPublish: 18:45 with an evening generic feed publishes a PM board', async () => {
+  const db = createDb();
+
+  const result = await runRatesPublish({
+    db,
+    admin: createAdminStub(),
+    env: { METALS_DEV_API_KEY: 'key' },
+    now: new Date('2026-12-04T13:15:00.000Z'), // 18:45 IST
+    fetchAuthority: ibjaFetcher({
+      ...IBJA_PAYLOAD,
+      timestamp: '2026-12-04T12:35:00.000Z', // 18:05 IST
+      rates: { ibja_gold: 12950, ibja_silver: 156 },
+    }),
+  });
+
+  assert.equal(result.status, 'published');
+  assert.equal(result.session, 'PM');
+  assert.equal(result.docId, '2026-12-04_PM');
+  assert.equal(db.store.get('publicRates/current').rates[0].buy, 129500);
+});
+
 test('runRatesPublish: dry run logs the rate key names only', async () => {
   const logs = [];
   const original = console.log;

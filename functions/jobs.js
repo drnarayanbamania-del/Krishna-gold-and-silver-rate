@@ -400,7 +400,8 @@ async function runRatesPublish({
   const { payload, meta } = buildIbjaBoard({ authority, now });
   if (payload.session === 'AM' && clock.hour >= 15) {
     console.log(
-      `KRISHNA rates: only the AM board is available at ${clock.date} ${clock.hour}:${String(clock.minute).padStart(2, '0')} IST; skipping instead of publishing a board the app would mark stale.`,
+      `KRISHNA rates: only the AM board is available at ${clock.date} ${clock.hour}:${String(clock.minute).padStart(2, '0')} IST ` +
+        `(feed timestamp ${meta.authorityTimestamp || 'missing'}, and no _pm keys); skipping instead of publishing an AM number as PM.`,
     );
     return { status: 'skipped', reason: 'am-only', istDate: clock.date, dataDate };
   }

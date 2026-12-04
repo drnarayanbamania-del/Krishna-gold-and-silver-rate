@@ -70,8 +70,12 @@ Skip kab hota hai (kuch likha nahi jata, app purana board `● STALE` dikhata re
 - **Weekend** — IBJA Sat/Sun publish nahi karta, isliye cron shanivar/ravivar ko skip.
 - **Holiday / session abhi nahi aaya** — feed ka apna `timestamp` aaj (IST) ka nahi hai to
   skip; kal ka number aaj ka bata kar publish nahi hota.
-- **Sirf AM available hai 15:00 IST ke baad** — aisa board app turant stale dikhata, isliye
-  publish nahi karte.
+- **AM value hai 15:00 IST ke baad** — aisa board app turant stale dikhata, isliye publish
+  nahi karte. Session sirf clock se nahi tay hota: agar feed `_am`/`_pm` keys nahi deta
+  (sirf `ibja_gold`/`ibja_silver`), to payload ke **apne `timestamp`** se dekha jata hai —
+  ~17:00 IST ke PM poll se pehle ka number AM maana jata hai. Isliye 18:45 wala run subah
+  ka number "PM" bol kar LIVE nahi dikha sakta; timestamp padha na ja sake to bhi AM hi maana
+  jata hai (yaani PM board publish nahi hota).
 - Key missing → **skip**, koi guessed/derived rate nahi.
 
 Limits: session ki taareekh+session dobara publish nahi hoti (validator), isliye 12:45 wala

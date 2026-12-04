@@ -126,8 +126,31 @@ function anyValue(entry) {
   return entry.generic ?? entry.PM ?? entry.AM ?? null;
 }
 
-/** AM before the PM cut-off, PM after it — unless the payload only has one session. */
-function resolveSession(rates, now) {
+/** IBJA polls the PM rate between 16:40 and 16:50 IST, so a PM figure appears from ~17:00. */
+const PM_PUBLISH_HOUR_IST = 17;
+
+/** The hour (IST) of the payload's own timestamp, or null when it cannot be read. */
+function timestampIstHour(timestamp) {
+  if (typeof timestamp !== 'string') return null;
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return istClock(parsed).hour;
+}
+
+/**
+ * Which session a payload belongs to.
+ *
+ * Session-suffixed keys are authoritative: `_pm` present (and no `_am`) means PM,
+ * `_am` alone means AM, both means the clock picks.
+ *
+ * A payload with only generic keys (`ibja_gold` / `ibja_silver`) carries no label,
+ * so the clock alone would be a lie: at 18:45 the feed may still hold the 12:05
+ * value, and calling that "PM" would show an AM number in the app as `● LIVE PM`.
+ * For that case the payload's own timestamp decides — before the ~17:00 IST PM
+ * poll it is an AM figure, and an unreadable timestamp is treated as AM, which
+ * makes the job refuse to publish a PM board instead of guessing.
+ */
+function resolveSession({ rates, timestamp, now = new Date() } = {}) {
   const probeStems = ['ibja_gold', 'ibja_gold_999', 'ibja_silver', 'ibja_silver_999'];
   let hasAm = false;
   let hasPm = false;
@@ -141,7 +164,11 @@ function resolveSession(rates, now) {
 
   if (hasPm && !hasAm) return 'PM';
   if (hasAm && !hasPm) return 'AM';
-  return istClock(now).hour < 15 ? 'AM' : 'PM';
+  if (hasAm && hasPm) return istClock(now).hour < 15 ? 'AM' : 'PM';
+
+  const observedHour = timestampIstHour(timestamp);
+  if (observedHour === null) return 'AM';
+  return observedHour >= PM_PUBLISH_HOUR_IST ? 'PM' : 'AM';
 }
 
 function round2(value) {
@@ -169,7 +196,7 @@ function buildIbjaBoard({ authority, now = new Date() } = {}) {
   }
 
   const clock = istClock(now);
-  const session = resolveSession(authority.rates, now);
+  const session = resolveSession({ rates: authority.rates, timestamp: authority.timestamp, now });
   const derivedPurities = [];
 
   const goldRows = GOLD_PURITIES.map((purity) => {
@@ -251,4 +278,6 @@ module.exports = {
   fetchIbjaAuthority,
   buildIbjaBoard,
   authorityIstDate,
+  resolveSession,
+  timestampIstHour,
 };
