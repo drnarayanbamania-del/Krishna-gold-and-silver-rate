@@ -10,9 +10,11 @@
  *   2. videos.list  — real view counts for those ids. Costs 1 unit.
  *
  * Selection is done here in code: a title must mention a metal *and* a
- * prediction/news intent, Hindi titles get a small boost, and the highest
- * view count wins. Nothing is invented — if the API returns nothing usable the
- * caller keeps whatever video was already stored.
+ * prediction/news intent, the video needs a real view count above a floor
+ * (`YOUTUBE_MIN_VIEWS`, default 5000) and its channel must be on the owner's
+ * allowlist when one is configured (`YOUTUBE_ALLOWED_CHANNELS`); Hindi titles get
+ * a small boost and the highest view count wins. Nothing is invented — if no
+ * video passes the filters the caller keeps whatever was already stored.
  */
 
 const SEARCH_URL = 'https://www.googleapis.com/youtube/v3/search';
@@ -23,6 +25,11 @@ const REGION = 'IN';
 const LANGUAGE = 'hi';
 const DEFAULT_DAYS = 7;
 const MAX_RESULTS = 15;
+
+// A video below this many real views is not shown as "today's trending pick":
+// small clickbait channels upload dozens of near-identical clips and can win an
+// ordered-by-views search on a quiet day. Override with YOUTUBE_MIN_VIEWS.
+const DEFAULT_MIN_VIEWS = 5000;
 
 const METAL = /gold|silver|सोना|सोने|sona|चांदी|चाँदी|chandi|bullion/i;
 const INTENT = /predict|prediction|forecast|outlook|अनुमान|analysis|target|कीमत|भाव|rate today|today'?s? rate|gold rate|silver rate/i;
@@ -51,12 +58,57 @@ function thumbnailOf(videoId, thumbnails) {
 }
 
 /**
+ * Splits `YOUTUBE_ALLOWED_CHANNELS` (comma separated channel ids, @handles or
+ * channel names) into a clean list. An empty value means "no allowlist", which
+ * keeps the previous behaviour; the minimum-views filter still applies.
+ */
+function parseChannelAllowlist(value) {
+  const raw = Array.isArray(value) ? value : String(value == null ? '' : value).split(',');
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    const clean = String(entry == null ? '' : entry).trim().replace(/^@/, '').trim();
+    const key = clean.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+function normaliseChannel(value) {
+  return String(value == null ? '' : value)
+    .replace(/^@/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Channel allowlist check. `channelId` (UC…) or `channelTitle` may match an
+ * entry; comparison ignores case, a leading @ and extra spaces. An empty
+ * allowlist lets every channel through.
+ */
+function isAllowedChannel(video, allowedChannels = []) {
+  if (!Array.isArray(allowedChannels) || allowedChannels.length === 0) return true;
+  const names = [video && video.channelId, video && video.channelTitle]
+    .map(normaliseChannel)
+    .filter(Boolean);
+  return allowedChannels.some((entry) => names.includes(normaliseChannel(entry)));
+}
+
+/**
  * Picks the best candidate from search items + a stats map.
  * Pure, so it can be tested without the network.
+ *
+ * `minViews` drops videos without enough real views (an unknown count is 0 and
+ * is dropped too) and `allowedChannels` keeps only channels the owner trusts.
  */
-function pickBestVideo(items, statsById = {}) {
+function pickBestVideo(items, statsById = {}, { minViews = 0, allowedChannels = [] } = {}) {
   const seen = new Set();
   const candidates = [];
+  const floor = Number.isFinite(Number(minViews)) && Number(minViews) > 0 ? Number(minViews) : 0;
+  const allowlist = parseChannelAllowlist(allowedChannels);
 
   for (const item of Array.isArray(items) ? items : []) {
     const videoId = item && item.id && item.id.videoId;
@@ -67,15 +119,23 @@ function pickBestVideo(items, statsById = {}) {
 
     const stats = statsById[videoId] || {};
     const viewCount = Number(stats.viewCount);
-    candidates.push({
+    const views = Number.isFinite(viewCount) && viewCount > 0 ? viewCount : 0;
+
+    const video = {
       videoId,
       title,
+      channelId: typeof snippet.channelId === 'string' ? snippet.channelId : null,
       channelTitle: typeof snippet.channelTitle === 'string' ? snippet.channelTitle : null,
       publishedAt: typeof snippet.publishedAt === 'string' ? snippet.publishedAt : null,
-      viewCount: Number.isFinite(viewCount) && viewCount > 0 ? viewCount : 0,
+      viewCount: views,
       thumbnailUrl: thumbnailOf(videoId, snippet.thumbnails),
       hindi: isHindi(title),
-    });
+    };
+
+    if (!isAllowedChannel(video, allowlist)) continue;
+    if (views < floor) continue;
+
+    candidates.push(video);
   }
 
   if (candidates.length === 0) return null;
@@ -112,6 +172,8 @@ async function findTrendingGoldVideo({
   fetchImpl,
   timeoutMs = 10000,
   publishedWithinDays = DEFAULT_DAYS,
+  minViews = DEFAULT_MIN_VIEWS,
+  allowedChannels = [],
   now = new Date(),
 } = {}) {
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
@@ -156,14 +218,25 @@ async function findTrendingGoldVideo({
       }
     }
 
-    const best = pickBestVideo(items, statsById);
-    if (!best) return { ok: false, error: 'No relevant gold/silver prediction video in the results.' };
+    const best = pickBestVideo(items, statsById, { minViews, allowedChannels });
+    if (!best) {
+      const allowlist = parseChannelAllowlist(allowedChannels);
+      const floor = Number(minViews) > 0 ? `${Number(minViews)}` : '0';
+      return {
+        ok: false,
+        error:
+          'No gold/silver prediction video in the results passed the filters ' +
+          `(min ${floor} views, allowlist ${allowlist.length ? `${allowlist.length} channel(s)` : 'off'}).`,
+      };
+    }
 
     return {
       ok: true,
       query: QUERY,
       publishedAfter,
       competitors: items.length,
+      minViews: Number(minViews) > 0 ? Number(minViews) : 0,
+      allowedChannels: parseChannelAllowlist(allowedChannels),
       video: {
         ...best,
         url: `https://www.youtube.com/watch?v=${best.videoId}`,
@@ -179,7 +252,10 @@ module.exports = {
   pickBestVideo,
   isRelevant,
   thumbnailOf,
+  parseChannelAllowlist,
+  isAllowedChannel,
   QUERY,
   MAX_RESULTS,
   DEFAULT_DAYS,
+  DEFAULT_MIN_VIEWS,
 };

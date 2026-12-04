@@ -13,7 +13,11 @@ const { deliverAlert, readAlertConfig } = require('./rateAlerter');
 const { buildForecast } = require('./forecast');
 const { readAiConfig, writeAiNarrative } = require('./aiNarrative');
 const { fetchMarketContext } = require('./marketData');
-const { findTrendingGoldVideo } = require('./youtubeTrending');
+const {
+  findTrendingGoldVideo,
+  parseChannelAllowlist,
+  DEFAULT_MIN_VIEWS: YOUTUBE_DEFAULT_MIN_VIEWS,
+} = require('./youtubeTrending');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -26,6 +30,15 @@ const SCHEMA_VERSION = 1;
 const alertConfig = readAlertConfig();
 const aiConfig = readAiConfig();
 const youtubeApiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+// Anti-spam filters for the daily pick: a real view floor (YOUTUBE_MIN_VIEWS,
+// default 5000) and an optional channel allowlist (YOUTUBE_ALLOWED_CHANNELS,
+// comma separated ids/@handles/names). Empty allowlist = every channel, which is
+// the previous behaviour; the view floor always applies.
+const youtubeMinViews = (() => {
+  const parsed = Number.parseInt(String(process.env.YOUTUBE_MIN_VIEWS || ''), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : YOUTUBE_DEFAULT_MIN_VIEWS;
+})();
+const youtubeAllowedChannels = parseChannelAllowlist(process.env.YOUTUBE_ALLOWED_CHANNELS);
 
 /**
  * Publishes the KRISHNA Indore rate board.
@@ -136,6 +149,10 @@ exports.publishRates = onCall(async (request) => {
  * get a 1.4x boost) to `appContent/goldVideo` as `source: "auto"`, together with
  * its `thumbnailUrl` so the app card shows the video's own still.
  *
+ * Spam/clickbait guard: a candidate needs at least `YOUTUBE_MIN_VIEWS` real views
+ * (default 5000) and, when `YOUTUBE_ALLOWED_CHANNELS` is set, a channel on that
+ * allowlist. If nothing passes, the stored video is left untouched.
+ *
  * A manually pinned video always wins: if the document exists with any other
  * `source` value (or none), this job logs and leaves it alone, so the owner can
  * pin one video for as long as they like. Without `YOUTUBE_API_KEY` the job
@@ -153,7 +170,11 @@ exports.refreshGoldVideo = onSchedule(
       return;
     }
 
-    const result = await findTrendingGoldVideo({ apiKey: youtubeApiKey });
+    const result = await findTrendingGoldVideo({
+      apiKey: youtubeApiKey,
+      minViews: youtubeMinViews,
+      allowedChannels: youtubeAllowedChannels,
+    });
     if (!result.ok) {
       console.warn(`KRISHNA video: trending refresh skipped — ${result.error}${result.skipped ? ' Set YOUTUBE_API_KEY in functions/.env.' : ''}`);
       return;
@@ -177,7 +198,7 @@ exports.refreshGoldVideo = onSchedule(
     );
 
     console.log(
-      `KRISHNA video: trending pick "${result.video.title}" (${result.video.channelTitle || 'unknown channel'}, ${result.video.viewCount} views) → ${result.video.url}`,
+      `KRISHNA video: trending pick "${result.video.title}" (${result.video.channelTitle || 'unknown channel'}, ${result.video.viewCount} views, min ${youtubeMinViews}, allowlist ${youtubeAllowedChannels.length || 'off'}) → ${result.video.url}`,
     );
   },
 );

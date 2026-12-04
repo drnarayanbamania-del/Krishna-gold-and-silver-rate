@@ -96,7 +96,15 @@ dark tile + play badge hi rehta hai — card khali nahi dikhta.
 2. `videos.list` — asli view counts.
 3. Code mein filter: title mein **metal** (gold/silver/सोना/चांदी) + **prediction/rate intent**
    hona chahiye; Hindi title ko 1.4x boost; sabse zyada views wala jeetta hai.
-4. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai —
+4. **Spam/clickbait guard** (dono cheezein winner chunne se *pehle* lagti hain):
+   - **minimum views** — video ke asli views `YOUTUBE_MIN_VIEWS` se kam ho to wo
+     candidate hi nahi (default **5000**; view count na mile to bhi reject).
+   - **channel allowlist** — `YOUTUBE_ALLOWED_CHANNELS` set ho to sirf usi list ke
+     channel (channel id `UC…`, `@handle` ya channel ka naam, comma se alag) aage
+     badhte hain. List khaali chhod do to koi channel filter nahi, sirf views floor.
+   Dono ke baad bhi koi video na bache to job chup-chaap skip karta hai aur purana
+   video chalta rehta hai — galat/spam video kabhi nahi lagti.
+5. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai —
    `title`, `url`, `videoId`, `thumbnailUrl`, views, channel, `updatedAt` — app ka
    card turant naya video aur uski thumbnail dikhane lagta hai (koi APK rebuild nahi).
 
@@ -105,6 +113,19 @@ Credentials → API key → `functions/.env.krishna-golds` mein `YOUTUBE_API_KEY
 `firebase deploy --only functions`. Ek run ~101 quota units leta hai (free limit 10,000/day).
 Key na ho, API fail ho ya koi relevant video na mile to job chup-chaap skip karta hai aur
 purana video chalta rehta hai (koi galat video nahi lagti).
+
+Filters ko badalna ho to `functions/.env.krishna-golds` mein ye do lines rakho, phir
+`firebase deploy --only functions`:
+
+```
+YOUTUBE_MIN_VIEWS=5000
+YOUTUBE_ALLOWED_CHANNELS=UCxxxxxxxxxxxxxxxxxxxxxx,@GoldSilverHindi,News18 MP
+```
+
+Allowlist match channel id, `@handle` ya channel ke naam se hota hai (case aur extra
+spaces ignore). Isliye YouTube par channel ka exact naam dekh kar likho. Ek baar
+allowlist lagane ke baad naya trusted channel bhi usi line mein add karna hoga,
+warna us channel ka video card par nahi aayega.
 
 **Manual pin hamesha jeetta hai:** console se `appContent/goldVideo` mein `url` + `title`
 likho aur `source` field **na** daalo (ya `source: "manual"` rakho). Job `source: "auto"`
