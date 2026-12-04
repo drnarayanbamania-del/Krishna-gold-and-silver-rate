@@ -2,7 +2,7 @@ name: Build KRISHNA Android APK
 
 on:
   push:
-    branches: [feature/indore-auto-rates]
+    branches: [main, feature/indore-auto-rates]
   workflow_dispatch:
 
 permissions:
