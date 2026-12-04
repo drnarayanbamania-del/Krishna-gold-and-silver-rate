@@ -375,6 +375,17 @@ async function runRatesPublish({
   }
 
   const authority = await fetchAuthority({ settings });
+
+  // Diagnostic for the first real call: names only, never the values and never
+  // the request (which carries the API key), so a parser mismatch is obvious
+  // without leaking anything into the workflow log.
+  if (dryRun) {
+    const rateKeys = Object.keys((authority && authority.rates) || {}).sort();
+    console.log(
+      `KRISHNA rates dry run: metals.dev returned ${rateKeys.length} rate key(s): ${rateKeys.join(', ') || '(none)'}`,
+    );
+  }
+
   const dataDate = authorityIstDate(authority);
   if (!dataDate) {
     throw new Error('The IBJA payload has no usable timestamp, so its date cannot be confirmed.');

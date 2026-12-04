@@ -54,7 +54,10 @@ Setup (ek baar):
    naam **`METALS_DEV_API_KEY`**. Key chat/code mein kabhi na rakhein.
 3. Pehle **dry-run** dekhein: **Actions → Scheduled jobs → Run workflow**, `job` = `rates`,
    `dry_run` = ✅. Ye sirf feed fetch karta hai, board print karta hai, kuch likhta nahi —
-   aur ise Firestore credentials ki bhi zaroorat nahi.
+   aur ise Firestore credentials ki bhi zaroorat nahi. Log ki pehli line response ke
+   **sirf rate key names** batati hai (`metals.dev returned N rate key(s): …`, bina values
+   aur bina API key) — isse turant pata chalta hai ki parser ke expected naam sahi hain ya
+   nahi; mismatch ho to wahi line dikhati hai feed ne kaunse naam bheje.
 
 Kya likhta hai: 6 rows — `gold999`, `gold995`, `gold916`, `gold750`, `gold585` (₹/10g) aur
 `silver999` (₹/kg), session `AM` ya `PM`. IBJA ek hi benchmark value deta hai, isliye

@@ -422,6 +422,34 @@ test('runRatesPublish: an AM-only feed after the PM cut-off is skipped', async (
   assert.equal(db.store.has('publicRates/current'), false);
 });
 
+test('runRatesPublish: dry run logs the rate key names only', async () => {
+  const logs = [];
+  const original = console.log;
+  console.log = (...parts) => logs.push(parts.join(' '));
+
+  try {
+    await runRatesPublish({
+      db: createDb(),
+      admin: createAdminStub(),
+      env: { METALS_DEV_API_KEY: 'key' },
+      now: AM_RUN,
+      dryRun: true,
+      fetchAuthority: ibjaFetcher({
+        ...IBJA_PAYLOAD,
+        rates: { ibja_gold: 12900, ibja_silver: 155, ibja_platinum: 4700 },
+      }),
+    });
+  } finally {
+    console.log = original;
+  }
+
+  const keyLine = logs.find((line) => line.includes('rate key(s)'));
+  assert.ok(keyLine, 'the dry run should log the response\'s rate keys');
+  assert.match(keyLine, /3 rate key\(s\): ibja_gold, ibja_platinum, ibja_silver/);
+  // Names only: the diagnostic line must not carry a rate value or the API key.
+  assert.equal(/12900|155|4700|stub-key/.test(keyLine), false);
+});
+
 test('runRatesPublish: dry run prints the board and writes nothing', async () => {
   const db = createDb();
 
