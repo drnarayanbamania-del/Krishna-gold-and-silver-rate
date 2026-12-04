@@ -39,21 +39,34 @@ node scripts/seedFirestore.js video \
 
 ## Pehla rate board publish karna
 
-Rates file khud banayein (script koi price nahi banata):
+Repo root mein **`rates.json` ka template pehle se maujood hai** — nayi file banane ki
+zaroorat nahi, usi ko edit karna hai. Usme app ke chhah rows (`gold999`, `gold995`,
+`gold916`, `gold750`, `gold585`, `silver999`) hain aur har price `0` hai, kyunki script
+koi price nahi banata:
 
 ```json
 {
   "rateDate": "2026-12-04",
   "session": "PM",
   "rates": [
-    { "id": "gold-24k", "name": "Gold 24K", "buy": 0, "sell": 0, "unit": "₹/10g" }
+    { "id": "gold999",   "name": "Gold 999",   "buy": 0, "sell": 0, "unit": "₹/10g" },
+    { "id": "silver999", "name": "Silver 999", "buy": 0, "sell": 0, "unit": "₹/kg" }
   ]
 }
 ```
 
-`buy`/`sell` mein asli numbers daalein (0 nahi — script reject karta hai), phir:
+**`rateDate` publish wale din ki IST date par set karein.** Template ki date sirf ek
+placeholder hai — usse badalna zaroori hai, warna board purani date ka banta hai aur app
+`● STALE` dikhata hai (future date ho to validator reject kar deta hai).
+
+Edit GitHub par seedha ho sakta hai: repo → `rates.json` → pencil (Edit) → har row ke
+`buy`/`sell` mein asli Indore numbers (0 nahi — script reject karta hai), `rateDate` update
+→ *Commit changes* (`main` branch).
+
+Laptop par credentials hain to local se bhi:
 
 ```bash
+cd functions
 node scripts/seedFirestore.js rates --file ../rates.json --dry-run
 node scripts/seedFirestore.js rates --file ../rates.json
 ```
@@ -61,7 +74,8 @@ node scripts/seedFirestore.js rates --file ../rates.json
 Validation wahi hai jo `publishRates` callable mein hai (`functions/rateValidation.js`):
 asli date, future date nahi, `AM`/`PM`/`FULL_DAY`, 1–20 rows, unique id, positive price,
 unit `₹/10g` ya `₹/kg`; same date+session dobara publish nahi hota aur purana board naye
-ko overwrite nahi karta.
+ko overwrite nahi karta. Zero price wala template jaan-boojh kar fail hota hai, isliye
+placeholder numbers galti se publish nahi ho sakte.
 
 ## GitHub Actions se seed karna (free plan)
 
@@ -69,11 +83,13 @@ Free (Spark) plan par `publishRates` callable deploy nahi hota, aur laptop par
 credentials rakhna optional hona chahiye. Isliye ek manual workflow hai:
 `.github/workflows/publish-rates.yml`.
 
-1. Repo root mein apni **`rates.json`** rakhein aur commit karein (shape upar wala hi hai —
-   asli numbers, 0 nahi).
+1. Repo root ke **`rates.json`** mein asli numbers aur publish wale din ki IST `rateDate`
+   daalein, aur `main` par commit karein (shape upar wala hi hai — asli numbers, 0 nahi).
 2. GitHub repo → **Actions** → **Publish rate board** → **Run workflow**:
    - `file` = `rates.json` (default)
-   - `dry_run` = ✅ sirf validate karna ho to; publish ke liye uncheck
+   - `dry_run` = ✅ pehle sirf validate karein — summary mein rows, `rateDate`, `session`
+     aur `{rateDate}_{session}` doc id dikhega, kuch likha nahi jayega
+   - `dry_run` uncheck karke dobara chalayein = asli publish
 3. Workflow pehle **validate** karta hai (bina credentials, kuch likhe bina), secret
    check karta hai, phir script chala kar board publish karta hai aur output job
    summary mein dikhata hai.
