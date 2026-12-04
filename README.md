@@ -10,6 +10,16 @@ Native Android (Kotlin + Jetpack Compose) and Firebase starter for the KRISHNA G
 - Live rates: **not available; no market value is fabricated anywhere in this repository**.
 - App display: demo zeros render as `—`; the app has never shown a real Indore rate in this copy.
 
+## Why today's rate does not appear (checked 2026-12-04)
+
+`publicRates/current` **does not exist** in project `krishna-golds` (Firestore REST returns `404 NOT_FOUND`), `rateHistory` is empty, and `publishRates` on `us-central1` returns 404 — the functions are not deployed. The app is behaving correctly: it shows `—` and `● NO RATE TODAY` because nothing has been published. Rate cards appear only after all three steps below are done.
+
+1. `firebase deploy --only functions,firestore:rules`
+2. give the owner account the `admin: true` custom claim
+3. call `publishRates` (or its future admin screen) to write today's board
+
+The app listens with a Firestore snapshot listener, so the board appears immediately after the write.
+
 ## Where Indore rates would come from
 
 IBJA's own documentation confirms it supplies no city-level prices, so Indore rates need a different source. The chosen path is the first option below; the second remains available later behind the same data contract:
@@ -30,6 +40,8 @@ Option A is the current decision. Only real published values may be shown — ne
 - Calculator has no hardcoded price: the 999 per-10g field starts empty and the result shows `—` until a rate is typed; purity chips are 999 / 995 / 916 / 750 / 585.
 - Product rows are GOLD 999 / 995 / 916 / 750 / 585 and SILVER 999.
 - History tab reads `rateHistory` snapshots (newest first, `limit(30)`, ordered by `updatedAt`) and renders each published date+session board with its own timestamp and rate rows — it no longer repeats the current cards. Loading, empty (`No published rate board yet`) and failed-read states are shown explicitly; no chart yet.
+- The Rates tab has a gold-prediction video card that opens YouTube (`ACTION_VIEW`, so the YouTube app runs it when installed). It reads an optional `appContent/goldVideo { title, url }` document, which the owner can add from the Firebase console; without it the card opens YouTube's latest results for "gold price prediction today hindi", so the link never goes stale.
+- A "Powered by" footer sits above the bottom navigation with the BAMANIA'S TECH logo (`app/src/main/res/drawable/tech_bamanias.webp`) in a small white chip.
 - No Firebase Authentication, custom claims or App Check is implemented anywhere in the app.
 
 **Backend** — `functions/index.js` + `functions/rateValidation.js` (the `functions/` directory `firebase.json` deploys):
@@ -37,12 +49,13 @@ Option A is the current decision. Only real published values may be shown — ne
 - `publishRates` is implemented: rejects any caller without the server-managed `admin === true` claim, validates the board (real date not in the future, session `AM`/`PM`/`FULL_DAY`, 1–20 rows, unique ids, positive prices in an allowed unit, 2-decimal rounding), then in **one transaction** writes `publicRates/current`, the immutable snapshot `rateHistory/{rateDate}_{session}` and an `adminAuditLogs` record.
 - Re-publishing the same date and session is rejected as `already-exists`; a board older than the current one is rejected as `failed-precondition`, so the app never moves backwards in time.
 - `rateFreshnessMonitor` (`functions/rateMonitor.js` + a 30-minute IST schedule) is the only scheduled job. It is **read-only**: it reads `publicRates/current` and its `rateHistory/{rateDate}_{session}` snapshot, flags a missing AM/PM board, a stale or future-dated board, empty/zero/duplicate/invalid rate rows and a missing or mismatched snapshot, then writes the run to `rateMonitorLogs`. It never writes a rate.
+- `rateForecastJob` (`functions/forecast.js` + `functions/marketData.js` + `functions/aiNarrative.js`, every 6 hours IST) writes the 3–7 day outlook to `rateForecasts/latest`: it reads the published `rateHistory` boards plus live international closes (COMEX gold/silver, DXY, USD/INR, US 10Y) and computes the projection in code — the model never supplies a price. Reasons are generated in Hindi from those numbers; an optional AI call (`AI_API_KEY`/`AI_BASE_URL`/`AI_MODEL`) only adds an explanation. With no published board the document is `no_published_rates` and shows percent direction only. See [docs/FORECAST.md](docs/FORECAST.md).
 - **Alert delivery is done by code** (`functions/rateAlerter.js`): each newly raised issue is POSTed to the webhook in `ALERT_WEBHOOK_URL` (Slack, Discord, Google Chat or any JSON endpoint; optional bearer token), marked `delivered: true` in its alert document, and retried on the next run if the POST failed. A missing webhook is reported as an error instead of being dropped silently. The same outcome goes to Cloud Logging at ERROR severity, so a log-based alert policy is an optional second channel rather than the only one.
 - The implemented code lives in `functions/`, exactly where `firebase.json` points (`"source": "functions"`), so `firebase deploy` picks up this version. The stale `functions/index.js` from `functions.zip` (with `METALS_API_KEY` and the `unimplemented` throw) has been replaced and no root copy remains.
 
-**Firestore rules** — `publicRates` and `rateHistory` are public-read / client-write-denied; `users/{uid}` is limited to an explicit allowlist (`displayName`, `phone`, `language`, `city`) with type and length checks, so `role`/`admin`/custom-claim fields cannot be self-assigned; `adminAuditLogs` and `providerRuns` are closed to clients.
+**Firestore rules** — `publicRates` and `rateHistory` are public-read / client-write-denied; `users/{uid}` is limited to an explicit allowlist (`displayName`, `phone`, `language`, `city`) with type and length checks, so `role`/`admin`/custom-claim fields cannot be self-assigned; `adminAuditLogs` and `providerRuns` are closed to clients; `rateForecasts` is public-read / client-write-denied.
 
-**Repository state** — this copy contains **no git repository**, so the branch and commit references in the older docs cannot be verified here.
+**Repository state** — this copy is a git repository on `main` tracking `origin` (`drnarayanbamania-del/Krishna-gold-and-silver-rate`); the GitHub Actions workflow builds a debug APK on every push to `main`.
 
 ## Required next steps
 
@@ -56,11 +69,12 @@ Option A is the current decision. Only real published values may be shown — ne
 
 The GitHub Actions workflow extracts `app.zip` and `functions.zip`, copies `ci/app.build.gradle.kts` over `app/build.gradle.kts`, and runs `gradle --no-daemon :app:assembleDebug`. That file currently reads identically to `app/build.gradle.kts`, so the override is a no-op — but no build has been executed, and a debug APK is not a signed production release.
 
-Locally the build cannot be run on the current machine: there is no JDK, no Android SDK and no `firebase` CLI. Only the Node source was verified (`node --check` on `functions/index.js`, `rateMonitor.js`, `rateValidation.js` and `rateAlerter.js`, plus 19 assertion checks over the alert module against a fake `fetch`); the Kotlin changes in `app/src/main/java/com/krishna/bullion/MainActivity.kt` were statically reviewed only, never compiled, and the deployed schedule plus a real webhook POST were never run.
+Locally the build cannot be run on the current machine: there is no JDK, no Android SDK and no `firebase` CLI. Only the Node source was verified (`node --check` on `functions/index.js`, `rateMonitor.js`, `rateValidation.js`, `rateAlerter.js`, `forecast.js`, `marketData.js` and `aiNarrative.js`; 19 assertion checks over the alert module against a fake `fetch`; and forecast assertions against live Yahoo Finance closes plus synthetic boards, covering the contract, the rupee-anchor, the no-published-rates and the no-market-data paths). The Kotlin changes in `app/src/main/java/com/krishna/bullion/MainActivity.kt` were statically reviewed only, never compiled, the deployed schedules were never run, and no AI commentary has been produced yet (no key configured).
 
 ## Documentation
 
 - [Indore rates plan](docs/INDORE_RATES_PLAN.md) — current direction, data contract, proposed design
+- [Forecast method and deploy](docs/FORECAST.md) — 3–7 day outlook, inputs, AI commentary, and why today's rate is missing
 - [Indore finalization status](docs/INDORE_FINALIZATION_STATUS.md) — what is done, what remains before release
 - Superseded background: [IBJA provider plan](docs/IBJA_PROVIDER_IMPLEMENTATION_PLAN.md), [IBJA source audit](docs/IBJA_SOURCE_AUDIT.md), [IBJA finalization status](docs/IBJA_FINALIZATION_STATUS.md)
 

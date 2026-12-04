@@ -75,6 +75,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Optional pinned gold-prediction video (appContent/goldVideo {title,url}), edited
+    // from the Firebase console. Read-only for clients.
+    match /appContent/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 3–7 day outlook computed by rateForecastJob: world-readable, server-written.
+    match /rateForecasts/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // Server-written audit trail; no client access.
     match /adminAuditLogs/{eventId} {
       allow read, write: if false;

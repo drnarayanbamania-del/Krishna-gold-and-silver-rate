@@ -1,9 +1,14 @@
 package com.krishna.bullion
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +30,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +63,13 @@ private val Muted = Color(0xFF9EACC0)
 /** One immutable `rateHistory/{rateDate}_{session}` snapshot. */
 data class HistoryBoard(val rateDate:String, val session:String, val updatedAtMillis:Long?, val rates:List<MetalRate>)
 
+/** One projected day from `rateForecasts/latest`; null prices mean "no rupee anchor". */
+data class ForecastDay(val day:Int, val midPct:Double, val lowPct:Double, val highPct:Double, val mid:Long?, val low:Long?, val high:Long?)
+
+data class MetalForecast(val id:String, val name:String, val unit:String, val anchor:Long?, val direction:String, val change3dPct:Double, val change7dPct:Double, val volatilityPct:Double, val days:List<ForecastDay>)
+
+data class RateForecast(val status:String, val generatedAtMillis:Long?, val anchorDate:String?, val summary:String, val metals:List<MetalForecast>, val reasons:List<String>, val aiSummary:List<String>, val disclaimer:String)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,9 +88,14 @@ class MainActivity : ComponentActivity() {
     var history by remember { mutableStateOf<List<HistoryBoard>>(emptyList()) }
     var historyLoaded by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf<String?>(null) }
+    var forecast by remember { mutableStateOf<RateForecast?>(null) }
+    var videoTitle by remember { mutableStateOf("गोल्ड प्राइस प्रेडिक्शन · लेटेस्ट वीडियो") }
+    var videoUrl by remember { mutableStateOf(YOUTUBE_GOLD_SEARCH) }
     DisposableEffect(Unit) {
         var registration: ListenerRegistration? = null
         var historyRegistration: ListenerRegistration? = null
+        var forecastRegistration: ListenerRegistration? = null
+        var videoRegistration: ListenerRegistration? = null
         try {
             registration = FirebaseFirestore.getInstance().collection("publicRates").document("current")
                 .addSnapshotListener { snap, error ->
@@ -117,23 +137,65 @@ class MainActivity : ComponentActivity() {
                     } ?: emptyList()
                     historyLoaded = true
                 }
+            forecastRegistration = FirebaseFirestore.getInstance().collection("rateForecasts").document("latest")
+                .addSnapshotListener { snap, error ->
+                    if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
+                    val metals = (snap.get("metals") as? List<*>)?.mapNotNull { row ->
+                        val m = row as? Map<*, *> ?: return@mapNotNull null
+                        val days = (m["days"] as? List<*>)?.mapNotNull { entry ->
+                            val d = entry as? Map<*, *> ?: return@mapNotNull null
+                            ForecastDay((d["day"] as? Number)?.toInt() ?: 0, number(d["midPct"]), number(d["lowPct"]), number(d["highPct"]), whole(d["mid"]), whole(d["low"]), whole(d["high"]))
+                        } ?: emptyList()
+                        MetalForecast(
+                            m["id"]?.toString() ?: return@mapNotNull null,
+                            m["name"]?.toString() ?: "",
+                            m["unit"]?.toString() ?: "₹/10g",
+                            whole(m["anchor"]),
+                            m["direction"]?.toString() ?: "SIDEWAYS",
+                            number(m["change3dPct"]), number(m["change7dPct"]), number(m["volatilityPct"]), days,
+                        )
+                    } ?: emptyList()
+                    val strings: (String) -> List<String> = { key -> (snap.get(key) as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList() }
+                    forecast = RateForecast(
+                        snap.getString("status") ?: "ok",
+                        snap.getTimestamp("generatedAt")?.toDate()?.time,
+                        snap.getString("anchorDate"),
+                        snap.getString("summary") ?: "",
+                        metals,
+                        strings("reasons"),
+                        strings("aiSummary"),
+                        snap.getString("disclaimer") ?: "",
+                    )
+                }
+            // Optional pinned video: appContent/goldVideo { title, url }. Without the
+            // document the card opens YouTube's latest results for "gold price
+            // prediction today hindi", so the link is never dead or outdated.
+            videoRegistration = FirebaseFirestore.getInstance().collection("appContent").document("goldVideo")
+                .addSnapshotListener { snap, error ->
+                    if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
+                    snap.getString("url")?.takeIf { it.isNotBlank() }?.let { videoUrl = it }
+                    snap.getString("title")?.takeIf { it.isNotBlank() }?.let { videoTitle = it }
+                }
         } catch (_: Exception) { source = "Rates unavailable — Firebase setup pending" }
-        onDispose { registration?.remove(); historyRegistration?.remove() }
+        onDispose { registration?.remove(); historyRegistration?.remove(); forecastRegistration?.remove(); videoRegistration?.remove() }
     }
     val freshness = freshnessOf(boardDate, boardSession, updatedAtMillis)
     MaterialTheme(colorScheme = darkColorScheme(primary=Gold, background=Navy, surface=SurfaceDark, onPrimary=Navy, onBackground=Color.White, onSurface=Color.White)) {
         Scaffold(containerColor=Navy, bottomBar={
-            NavigationBar(containerColor=Color(0xFF06142A), contentColor=Gold) {
-                NavigationBarItem(selected=tab==0,onClick={tab=0},icon={Icon(Icons.Default.Home,null)},label={Text("Rates")})
-                NavigationBarItem(selected=tab==1,onClick={tab=1},icon={Icon(Icons.Default.Calculate,null)},label={Text("Calculator")})
-                NavigationBarItem(selected=tab==2,onClick={tab=2},icon={Icon(Icons.Default.History,null)},label={Text("History")})
-                NavigationBarItem(selected=tab==3,onClick={tab=3},icon={Icon(Icons.Default.Settings,null)},label={Text("Settings")})
+            Column {
+                PoweredByFooter()
+                NavigationBar(containerColor=Color(0xFF06142A), contentColor=Gold) {
+                    NavigationBarItem(selected=tab==0,onClick={tab=0},icon={Icon(Icons.Default.Home,null)},label={Text("Rates")})
+                    NavigationBarItem(selected=tab==1,onClick={tab=1},icon={Icon(Icons.Default.Calculate,null)},label={Text("Calculator")})
+                    NavigationBarItem(selected=tab==2,onClick={tab=2},icon={Icon(Icons.Default.History,null)},label={Text("History")})
+                    NavigationBarItem(selected=tab==3,onClick={tab=3},icon={Icon(Icons.Default.Settings,null)},label={Text("Settings")})
+                }
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                 Header(freshness, updatedAtMillis, boardSession)
                 when(tab) {
-                    0 -> RatesScreen(rates, source, updatedAtMillis, boardSession)
+                    0 -> RatesScreen(rates, source, updatedAtMillis, boardSession, forecast, videoTitle, videoUrl)
                     1 -> CalculatorScreen()
                     2 -> HistoryScreen(history, historyLoaded, historyError)
                     else -> SettingsScreen(source, updatedAtMillis)
@@ -169,6 +231,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * "Powered by" credit above the bottom navigation, with the BAMANIA'S TECH logo.
+ * The logo art is on a white background, so it sits in a small white rounded
+ * chip instead of a transparent cut-out; `ContentScale.Fit` keeps its 3:2 shape.
+ */
+@Composable private fun PoweredByFooter() {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF06142A)).padding(vertical=8.dp),
+        horizontalArrangement=Arrangement.Center,
+        verticalAlignment=Alignment.CenterVertically,
+    ) {
+        Text("Powered by", color=Muted, fontSize=10.sp)
+        Spacer(Modifier.width(8.dp))
+        Surface(color=Color.White, shape=RoundedCornerShape(6.dp)) {
+            Image(
+                painter=painterResource(R.drawable.tech_bamanias),
+                contentDescription="BAMANIA'S TECH logo",
+                contentScale=ContentScale.Fit,
+                modifier=Modifier.padding(horizontal=6.dp, vertical=3.dp).width(51.dp).height(34.dp),
+            )
+        }
+    }
+}
+
 // Metallic 3D wordmark: two darker layers extrude the lettering, the top layer
 // carries a gold gradient and a soft drop shadow. Purely decorative text.
 @Composable private fun BrandWordmark() {
@@ -181,7 +267,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun RatesScreen(rates:List<MetalRate>, source:String, updatedAtMillis:Long?, session:String?) {
+@Composable private fun RatesScreen(rates:List<MetalRate>, source:String, updatedAtMillis:Long?, session:String?, forecast:RateForecast?, videoTitle:String, videoUrl:String) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding=PaddingValues(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
             Column(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(18.dp)).padding(16.dp)) {
@@ -195,7 +281,135 @@ class MainActivity : ComponentActivity() {
         }
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) { Text("PRODUCT", color=Gold, fontWeight=FontWeight.Bold, fontSize=11.sp); Text("BUY / SELL (₹)", color=Gold, fontWeight=FontWeight.Bold, fontSize=11.sp) } }
         items(rates) { rate -> RateCard(rate) }
+        item { ForecastCard(forecast) }
+        item { GoldVideoCard(videoTitle, videoUrl) }
         item { Text("Note: Rates are published by KRISHNA (Indore) and exclude GST, making charges and wastage. Verify before trading.", color=Muted, fontSize=11.sp, lineHeight=16.sp, modifier=Modifier.padding(vertical=8.dp)) }
+    }
+}
+
+/**
+ * 3–7 day outlook written by `rateForecastJob`. Every number here comes from
+ * the stored document (published rates + international closes); the app never
+ * invents a projection of its own and shows "—" when there is no anchor.
+ */
+@Composable private fun ForecastCard(forecast: RateForecast?) {
+    if (forecast == null) return
+    Column(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("AI अनुमान", color=Gold, fontWeight=FontWeight.Bold, fontSize=15.sp)
+            Spacer(Modifier.width(8.dp))
+            Surface(color=Gold.copy(alpha=.14f), shape=RoundedCornerShape(20.dp)) { Text("अगले 3–7 दिन", color=GoldLight, fontSize=9.sp, modifier=Modifier.padding(horizontal=8.dp, vertical=4.dp)) }
+        }
+        forecast.summary.takeIf { it.isNotBlank() }?.let { Text(it, color=GoldLight, fontSize=12.sp, lineHeight=17.sp) }
+        val stamp = forecast.generatedAtMillis
+        Text(
+            if (stamp == null) "अनुमान उपलब्ध नहीं" else "अनुमान समय: ${formatTimestamp(stamp)}" +
+                (forecast.anchorDate?.takeIf { it.isNotBlank() }?.let { " · आधार: $it" } ?: ""),
+            color=Muted, fontSize=9.sp,
+        )
+        forecast.metals.forEach { metal -> ForecastMetalRow(metal) }
+        if (forecast.status == "no_published_rates") {
+            Text("अभी कोई बोर्ड प्रकाशित नहीं है, इसलिए ₹ में अनुमान नहीं दिया गया — सिर्फ़ अंतरराष्ट्रीय रुझान से प्रतिशत दिशा दिखाई गई है।", color=Color(0xFFFFC46B), fontSize=11.sp, lineHeight=16.sp)
+        }
+        if (forecast.aiSummary.isNotEmpty()) {
+            SectionLabel("AI ANALYSIS")
+            forecast.aiSummary.forEach { line -> ForecastBullet(line, Color.White) }
+        }
+        if (forecast.reasons.isNotEmpty()) {
+            SectionLabel("SOURCE")
+            forecast.reasons.forEach { line -> ForecastBullet(line, Muted) }
+        }
+        RiskNote(forecast.disclaimer)
+    }
+}
+
+/** Small caps section heading with a gold rule, used inside the forecast card. */
+@Composable private fun SectionLabel(text:String) {
+    Row(verticalAlignment=Alignment.CenterVertically, modifier=Modifier.padding(top=2.dp)) {
+        Box(Modifier.width(3.dp).height(11.dp).background(Gold, RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(7.dp))
+        Text(text, color=Gold, fontWeight=FontWeight.Bold, fontSize=10.sp, letterSpacing=1.4.sp)
+    }
+}
+
+@Composable private fun ForecastBullet(text:String, color:Color) {
+    Row(Modifier.fillMaxWidth()) {
+        Text("•", color=Gold.copy(alpha=.85f), fontSize=11.sp)
+        Spacer(Modifier.width(7.dp))
+        Text(text, color=color, fontSize=11.sp, lineHeight=16.sp)
+    }
+}
+
+/** Market-risk notice, always shown; the server sends the same wording. */
+@Composable private fun RiskNote(disclaimer:String) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF2A2110), RoundedCornerShape(10.dp)).padding(10.dp),
+        verticalAlignment=Alignment.Top,
+    ) {
+        Text("⚠", color=Color(0xFFFFC46B), fontSize=12.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(if (disclaimer.isNotBlank()) disclaimer else DEFAULT_RISK_NOTE, color=Color(0xFFE7D3A8), fontSize=10.sp, lineHeight=15.sp)
+    }
+}
+
+/** Opens the gold prediction video; YouTube app handles the https link when installed. */
+@Composable private fun GoldVideoCard(title:String, url:String) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(16.dp))
+            .clickable { openUrl(context, url) }.padding(14.dp),
+        verticalAlignment=Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp).background(Color(0xFFFF0033).copy(alpha=.16f), CircleShape), contentAlignment=Alignment.Center) {
+            Text("▶", color=Color(0xFFFF5A6E), fontSize=16.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color=Color.White, fontWeight=FontWeight.Bold, fontSize=13.sp)
+            Text("YouTube पर देखें — क्लिक करने पर वीडियो चलेगा", color=Muted, fontSize=10.sp)
+        }
+        Text("›", color=Gold, fontSize=20.sp)
+    }
+}
+
+@Composable private fun ForecastMetalRow(metal: MetalForecast) {
+    val day3 = metal.days.firstOrNull { it.day == 3 }
+    val day7 = metal.days.firstOrNull { it.day == 7 }
+    val (tone, arrow) = when (metal.direction.uppercase(Locale.ROOT)) {
+        "UP" -> Color(0xFF65E6A0) to "▲"
+        "DOWN" -> Color(0xFFFF8A80) to "▼"
+        else -> GoldLight to "◆"
+    }
+    Column(Modifier.fillMaxWidth().background(Color(0xFF17335A), RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(metal.name, color=Color.White, fontWeight=FontWeight.Bold, fontSize=13.sp)
+                Text(metal.unit, color=Muted, fontSize=9.sp)
+            }
+            Surface(color=tone.copy(alpha=.14f), shape=RoundedCornerShape(20.dp)) {
+                Text(
+                    "$arrow ${percentLabel(metal.change7dPct)}",
+                    color=tone, fontSize=10.sp, fontWeight=FontWeight.Bold,
+                    modifier=Modifier.padding(horizontal=9.dp, vertical=4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            ForecastStat("3 दिन", forecastRange(day3), Modifier.weight(1f))
+            ForecastStat("7 दिन", forecastRange(day7), Modifier.weight(1f))
+        }
+        if (metal.anchor != null) {
+            Spacer(Modifier.height(7.dp))
+            Text("आज का आधार: ₹${rupees(metal.anchor)} ${metal.unit}", color=Muted, fontSize=9.sp)
+        }
+    }
+}
+
+@Composable private fun ForecastStat(label:String, value:String, modifier:Modifier = Modifier) {
+    Column(modifier.background(Color(0xFF0E2745), RoundedCornerShape(8.dp)).padding(8.dp)) {
+        Text(label.uppercase(Locale.ROOT), color=Muted, fontSize=9.sp, letterSpacing=.8.sp)
+        Text(value, color=GoldLight, fontSize=11.sp, fontWeight=FontWeight.Bold, lineHeight=15.sp)
     }
 }
 
@@ -268,11 +482,48 @@ class MainActivity : ComponentActivity() {
 
 private fun money(value:Double):String = NumberFormat.getNumberInstance(Locale("en","IN")).apply { maximumFractionDigits=2; minimumFractionDigits=2 }.format(value)
 
+private fun rupees(value:Long):String = NumberFormat.getIntegerInstance(Locale("en","IN")).format(value)
+
+private fun number(value:Any?):Double = (value as? Number)?.toDouble() ?: 0.0
+
+private fun whole(value:Any?):Long? = (value as? Number)?.toLong()
+
+private fun percentLabel(value:Double):String {
+    val rounded = String.format(Locale("en","IN"), "%.2f", value)
+    return (if (value > 0) "+" else "") + rounded + "%"
+}
+
+/** "₹1,52,000 – ₹1,58,000 (+3.9%)", or the percent band when no rupee anchor exists. */
+private fun forecastRange(day:ForecastDay?):String {
+    if (day == null) return "—"
+    if (day.low != null && day.high != null) {
+        return "₹${rupees(day.low)} – ₹${rupees(day.high)} (${percentLabel(day.midPct)})"
+    }
+    return "${percentLabel(day.lowPct)} से ${percentLabel(day.highPct)} (${percentLabel(day.midPct)})"
+}
+
 private enum class RateFreshness { LIVE, STALE, MISSING }
 
 private val IstZone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
 
 private fun istFormat(pattern:String):SimpleDateFormat = SimpleDateFormat(pattern, Locale("en","IN")).apply { timeZone = IstZone }
+
+/**
+ * Fallback when no video is pinned in `appContent/goldVideo`: YouTube's search
+ * results for the latest Hindi gold-prediction videos, so the link stays fresh.
+ */
+private const val YOUTUBE_GOLD_SEARCH = "https://www.youtube.com/results?search_query=gold+price+prediction+today+hindi"
+
+private const val DEFAULT_RISK_NOTE =
+    "यह अनुमान बाज़ार जोखिम (market risk) पर आधारित है और भाव कभी भी बदल सकते हैं। KRISHNA Gold & Silver किसी भाव की गारंटी नहीं देता। यह निवेश सलाह नहीं है।"
+
+private fun openUrl(context:Context, url:String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+        // No app can open the link: leave the screen untouched instead of crashing.
+    }
+}
 
 /** PM session is expected from 12:00 IST; after that an AM-only board is stale. */
 private const val PM_SESSION_START_MINUTE_IST = 12 * 60

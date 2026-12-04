@@ -10,6 +10,9 @@ const {
 } = require('./rateValidation');
 const { evaluateBoard } = require('./rateMonitor');
 const { deliverAlert, readAlertConfig } = require('./rateAlerter');
+const { buildForecast } = require('./forecast');
+const { readAiConfig, writeAiNarrative } = require('./aiNarrative');
+const { fetchMarketContext } = require('./marketData');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -20,6 +23,7 @@ const SCHEMA_VERSION = 1;
 // Read once per instance; ALERT_WEBHOOK_URL comes from the function environment
 // (functions/.env or functions/.env.<projectId>), never from the source tree.
 const alertConfig = readAlertConfig();
+const aiConfig = readAiConfig();
 
 /**
  * Publishes the KRISHNA Indore rate board.
@@ -121,6 +125,63 @@ exports.publishRates = onCall(async (request) => {
  * outcome is also written to Cloud Logging at ERROR severity, so a log-based
  * policy remains a useful second channel, not the only one.
  */
+/**
+ * Rebuilds the 3–7 day outlook in `rateForecasts/latest`.
+ *
+ * Reads the already-published `rateHistory` boards plus live international
+ * closes (COMEX gold/silver, DXY, USD/INR, US 10Y), computes the projection in
+ * forecast.js, optionally asks a model for a short Hindi explanation, and writes
+ * one public-read document. It never writes a rate: publishing stays in
+ * publishRates. With no published board it still records a percent-only
+ * direction and marks the document `no_published_rates`, so the app can say so
+ * instead of showing a made-up price.
+ */
+exports.rateForecastJob = onSchedule(
+  { schedule: 'every 6 hours', timeZone: 'Asia/Kolkata', retryCount: 0 },
+  async () => {
+    const now = new Date();
+    const historySnapshot = await db
+      .collection('rateHistory')
+      .orderBy('updatedAt', 'desc')
+      .limit(30)
+      .get();
+    const boards = historySnapshot.docs.map((doc) => doc.data()).filter(Boolean);
+
+    let market = null;
+    try {
+      market = await fetchMarketContext();
+    } catch (error) {
+      console.error(`KRISHNA forecast: international data unavailable — ${(error && error.message) || error}`);
+    }
+
+    const forecast = buildForecast({ boards, market, now });
+
+    if (aiConfig) {
+      const narrative = await writeAiNarrative({ config: aiConfig, forecast, market });
+      if (narrative.ok) {
+        forecast.aiSummary = narrative.bullets;
+        forecast.aiModel = narrative.model || null;
+      } else {
+        forecast.aiSummary = null;
+        console.warn(`KRISHNA forecast: AI commentary skipped — ${narrative.error}`);
+      }
+    } else {
+      console.warn('KRISHNA forecast: no AI_API_KEY/AI_BASE_URL/AI_MODEL set; writing data-only Hindi reasons.');
+    }
+
+    await db.collection('rateForecasts').doc('latest').set({
+      ...forecast,
+      generatedAt: admin.firestore.Timestamp.fromDate(now),
+      generatedAtIso: now.toISOString(),
+      boardsRead: boards.length,
+    });
+
+    console.log(
+      `KRISHNA forecast written (${forecast.status}, anchor ${forecast.anchorDate || 'none'}): ${forecast.summary}`,
+    );
+  },
+);
+
 exports.rateFreshnessMonitor = onSchedule(
   { schedule: 'every 30 minutes', timeZone: 'Asia/Kolkata', retryCount: 0 },
   async () => {

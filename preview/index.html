@@ -69,6 +69,26 @@
   .inner{background:var(--inner);border-radius:10px;padding:10px 12px;margin-top:8px;
          display:flex;align-items:center;gap:10px;font-size:12px}
   .inner .nm{flex:1} .inner .nm span{color:var(--muted);font-size:9px;display:block}
+  .video{display:flex;align-items:center;gap:12px;background:var(--surface);border-radius:16px;
+       padding:14px;text-decoration:none;color:#fff}
+  .video .play{width:38px;height:38px;border-radius:50%;background:#ff003329;color:#FF5A6E;
+       display:flex;align-items:center;justify-content:center;font-size:16px;flex:0 0 38px}
+  .video .vt{flex:1;display:block}
+  .video .vt b{font-size:13px;display:block}
+  .video .vt small{color:var(--muted);font-size:10px;display:block;margin-top:2px}
+  .video .vgo{color:var(--gold);font-size:20px}
+  .fstats{display:flex;gap:8px;margin-top:9px}
+  .fstat{flex:1;background:#0E2745;border-radius:8px;padding:8px}
+  .fstat small{display:block;color:var(--muted);font-size:9px;letter-spacing:.8px}
+  .fstat b{color:var(--goldlight);font-size:11px;line-height:1.35;display:block}
+  .seclabel{display:flex;align-items:center;gap:7px;color:var(--gold);font-weight:700;
+       font-size:10px;letter-spacing:1.4px;margin-top:10px}
+  .seclabel::before{content:"";width:3px;height:11px;border-radius:2px;background:var(--gold)}
+  .risk{display:flex;gap:8px;background:#2A2110;border-radius:10px;padding:10px;margin-top:10px;
+       font-size:10px;line-height:1.45;color:#E7D3A8}
+  .credit{display:flex;align-items:center;justify-content:center;gap:7px;background:var(--bar);
+       padding:7px 0;font-size:10px;color:var(--muted)}
+  .credit img{height:34px;width:auto;background:#fff;border-radius:6px;padding:2px 4px}
   .nav{display:flex;background:var(--bar);color:var(--gold)}
   .nav div{flex:1;text-align:center;padding:10px 0 12px;font-size:10px;color:#8fa2ba;cursor:pointer}
   .nav div.on{color:var(--gold);font-weight:700}
@@ -95,6 +115,7 @@
       </div>
     </div>
     <div class="body" id="body"></div>
+    <div class="credit"><span>Powered by</span><img src="tech-bamanias.webp" alt="BAMANIA'S TECH logo" /></div>
     <div class="nav" id="nav">
       <div data-tab="0" class="on"><i>⌂</i>Rates</div>
       <div data-tab="1"><i>÷</i>Calculator</div>
@@ -175,6 +196,48 @@ function ratesHTML(){
       <div class="col sell"><small>SELL</small><b>${sell>0?money(sell):'—'}</b></div>
     </div>`).join('');
 }
+// Mirror of the ForecastCard() in MainActivity.kt. Numbers are SAMPLE
+// projections of the SAMPLE board above (drift/vol constants are fixed here);
+// the real app reads its values from rateForecasts/latest, computed by
+// rateForecastJob from published rates + international closes.
+function forecastHTML(){
+  const rows = [
+    { name:'गोल्ड 999', unit:'₹/10g', anchor:SAMPLE_BOARD[0][3], drift:0.0018, vol:0.006 },
+    { name:'सिल्वर 999', unit:'₹/kg', anchor:SAMPLE_BOARD[5][3], drift:0.0012, vol:0.009 }
+  ];
+  const range = (m,d)=>{
+    const g = Math.exp(m.drift*d), band = 1.2816*m.vol*Math.sqrt(d);
+    const mid = (g-1)*100;
+    const low = Math.round(m.anchor*g*Math.exp(-band)).toLocaleString('en-IN');
+    const high = Math.round(m.anchor*g*Math.exp(band)).toLocaleString('en-IN');
+    return `₹${low} – ₹${high} (${mid>=0?'+':''}${mid.toFixed(2)}%)`;
+  };
+  return `
+    <div class="card" style="padding:16px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="color:var(--gold);font-weight:700;font-size:15px">AI अनुमान</span>
+        <span style="background:#d9ae5524;color:var(--goldlight);border-radius:20px;padding:4px 8px;font-size:9px">अगले 3–7 दिन</span>
+      </div>
+      <div class="sub" style="margin-top:6px">SAMPLE projection — real values Firebase se aate hain.</div>
+      ${rows.map(m=>`
+        <div class="inner" style="display:block">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <b style="font-size:13px">${m.name}</b>
+            <span style="color:#65E6A0;font-size:11px;font-weight:700">▲ ${(((Math.exp(m.drift*7)-1)*100)).toFixed(2)}% · 7 दिन</span>
+          </div>
+          <div class="fstats">
+            <div class="fstat"><small>3 दिन</small><b>${range(m,3)}</b></div>
+            <div class="fstat"><small>7 दिन</small><b>${range(m,7)}</b></div>
+          </div>
+          <div class="note" style="margin-top:6px">आज का आधार: ${money(m.anchor)} ${m.unit}</div>
+        </div>`).join('')}
+      <div class="seclabel">SOURCE</div>
+      <div class="note">• पिछले सत्रों का रुझान अनुमान में 60% वज़न रखता है, अंतरराष्ट्रीय बाज़ार 40%।</div>
+      <div class="note">• COMEX सोना, डॉलर इंडेक्स (DXY), USD/INR और अमेरिकी 10Y यील्ड असली बाज़ार से आते हैं।</div>
+      <div class="note">• रुपया कमज़ोर होने पर आयातित सोना-चांदी भारत में महँगा होता है।</div>
+      <div class="risk"><span>⚠</span><span>यह अनुमान बाज़ार जोखिम (market risk) पर आधारित है और भाव कभी भी बदल सकते हैं। KRISHNA Gold &amp; Silver किसी भाव की गारंटी नहीं देता। यह निवेश सलाह नहीं है — खरीदने या बेचने से पहले बाज़ार का भाव ज़रूर जाँचें।</span></div>
+    </div>`;
+}
 function historyRows(){
   return SAMPLE_BOARD.map(([,name,unit,buy,sell])=>`
     <div class="inner">
@@ -209,6 +272,12 @@ function render(){
       </div>
       <div class="rowhead"><span>PRODUCT</span><span>BUY / SELL (₹)</span></div>
       ${ratesHTML()}
+      <a class="video" href="https://www.youtube.com/results?search_query=gold+price+prediction+today+hindi" target="_blank" rel="noopener">
+        <span class="play">▶</span>
+        <span class="vt"><b>गोल्ड प्राइस प्रेडिक्शन · लेटेस्ट वीडियो</b><small>YouTube पर देखें — क्लिक करने पर वीडियो चलेगा</small></span>
+        <span class="vgo">›</span>
+      </a>
+      ${forecastHTML()}
       <div class="note">Note: Rates are published by KRISHNA (Indore) and exclude GST, making charges and wastage. Verify before trading.</div>`;
   } else if (tab===1){
     const g = parseFloat(grams), p = parseFloat(price);
