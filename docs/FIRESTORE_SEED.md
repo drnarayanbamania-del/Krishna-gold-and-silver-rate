@@ -63,7 +63,7 @@ asli date, future date nahi, `AM`/`PM`/`FULL_DAY`, 1–20 rows, unique id, posit
 unit `₹/10g` ya `₹/kg`; same date+session dobara publish nahi hota aur purana board naye
 ko overwrite nahi karta.
 
-## GitHub Actions se publish (free plan)
+## GitHub Actions se seed karna (free plan)
 
 Free (Spark) plan par `publishRates` callable deploy nahi hota, aur laptop par
 credentials rakhna optional hona chahiye. Isliye ek manual workflow hai:
@@ -83,6 +83,22 @@ Workflow usse runner ke temp folder mein rakhta hai aur last step mein delete ka
 hai — key repo mein kabhi nahi aati. Validation fail (future date, zero price,
 duplicate id, galat session) ya same date+session ka board pehle se maujood ho to kuch
 nahi likha jata aur workflow fail dikhata hai.
+
+### Gold video pin karna (laptop ke bina)
+
+`.github/workflows/pin-video.yml` — Actions → **Pin gold video** → **Run workflow**:
+
+- `url` (required) — YouTube watch ya `youtu.be/ID` link
+- `title`, `thumbnail` (optional) — khaali chhodein to default title aur video ki
+  apni `mqdefault.jpg`
+- `dry_run` — ✅ sirf validate
+
+Ye `appContent/goldVideo` ko `source: "manual"` ke saath likhta hai, isliye daily
+`refreshGoldVideo` job isse overwrite nahi karega (pin ka matlab yahi hai). `updatedAt`
+server timestamp hota hai aur app apne snapshot listener se turant naya card dikhati
+hai — APK rebuild ki zaroorat nahi. Same `FIREBASE_SERVICE_ACCOUNT` secret chahiye,
+key runner ke temp folder se last step mein delete ho jati hai. Galat/gair-YouTube link
+par workflow validation step mein hi fail hota hai, kuch likha nahi jata.
 
 ## Status dekhna
 
