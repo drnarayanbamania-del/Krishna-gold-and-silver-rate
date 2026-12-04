@@ -133,7 +133,8 @@ exports.publishRates = onCall(async (request) => {
  * Runs daily at 07:00 IST, searches the last 7 days of Hindi gold/silver
  * prediction videos ordered by view count, drops anything whose title is not
  * about a metal + a prediction, and writes the most-watched one (Hindi titles
- * get a 1.4x boost) to `appContent/goldVideo` as `source: "auto"`.
+ * get a 1.4x boost) to `appContent/goldVideo` as `source: "auto"`, together with
+ * its `thumbnailUrl` so the app card shows the video's own still.
  *
  * A manually pinned video always wins: if the document exists with any other
  * `source` value (or none), this job logs and leaves it alone, so the owner can
@@ -164,6 +165,7 @@ exports.refreshGoldVideo = onSchedule(
         title: result.video.title.slice(0, 120),
         url: result.video.url,
         videoId: result.video.videoId,
+        thumbnailUrl: result.video.thumbnailUrl || `https://img.youtube.com/vi/${result.video.videoId}/mqdefault.jpg`,
         channelTitle: result.video.channelTitle,
         viewCount: result.video.viewCount,
         publishedAt: result.video.publishedAt,

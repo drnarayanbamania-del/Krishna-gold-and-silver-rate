@@ -2,6 +2,8 @@ package com.krishna.bullion
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -26,10 +28,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -44,12 +48,16 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Navy = Color(0xFF071A35)
 private val Navy2 = Color(0xFF102B50)
@@ -92,6 +100,7 @@ class MainActivity : ComponentActivity() {
     var forecast by remember { mutableStateOf<RateForecast?>(null) }
     var videoTitle by remember { mutableStateOf("गोल्ड प्राइस प्रेडिक्शन · एक्सपर्ट का अनुमान") }
     var videoUrl by remember { mutableStateOf(YOUTUBE_GOLD_VIDEO) }
+    var videoThumb by remember { mutableStateOf(youtubeThumbnail(YOUTUBE_GOLD_VIDEO)) }
     DisposableEffect(Unit) {
         var registration: ListenerRegistration? = null
         var historyRegistration: ListenerRegistration? = null
@@ -168,13 +177,17 @@ class MainActivity : ComponentActivity() {
                         snap.getString("disclaimer") ?: "",
                     )
                 }
-            // Pinned video: appContent/goldVideo { title, url }. Without the document
-            // the card opens the verified default video above, never a search list.
+            // Pinned video: appContent/goldVideo { title, url, thumbnailUrl }. Without the
+            // document the card opens the verified default video above, never a search list.
             videoRegistration = FirebaseFirestore.getInstance().collection("appContent").document("goldVideo")
                 .addSnapshotListener { snap, error ->
                     if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
                     snap.getString("url")?.takeIf { it.isNotBlank() }?.let { videoUrl = it }
                     snap.getString("title")?.takeIf { it.isNotBlank() }?.let { videoTitle = it }
+                    // Older pins may only carry url/videoId; derive from the link then.
+                    val derived = youtubeThumbnail(snap.getString("url") ?: videoUrl)
+                    videoThumb = snap.getString("thumbnailUrl")?.takeIf { it.isNotBlank() }
+                        ?: derived.ifBlank { videoThumb }
                 }
         } catch (_: Exception) { source = "Rates unavailable — Firebase setup pending" }
         onDispose { registration?.remove(); historyRegistration?.remove(); forecastRegistration?.remove(); videoRegistration?.remove() }
@@ -195,7 +208,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 Header(freshness, updatedAtMillis, boardSession)
                 when(tab) {
-                    0 -> RatesScreen(rates, source, updatedAtMillis, boardSession, forecast, videoTitle, videoUrl)
+                    0 -> RatesScreen(rates, source, updatedAtMillis, boardSession, forecast, videoTitle, videoUrl, videoThumb)
                     1 -> CalculatorScreen()
                     2 -> HistoryScreen(history, historyLoaded, historyError)
                     else -> SettingsScreen(source, updatedAtMillis)
@@ -267,7 +280,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun RatesScreen(rates:List<MetalRate>, source:String, updatedAtMillis:Long?, session:String?, forecast:RateForecast?, videoTitle:String, videoUrl:String) {
+@Composable private fun RatesScreen(rates:List<MetalRate>, source:String, updatedAtMillis:Long?, session:String?, forecast:RateForecast?, videoTitle:String, videoUrl:String, videoThumb:String) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding=PaddingValues(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
             Column(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(18.dp)).padding(16.dp)) {
@@ -282,7 +295,7 @@ class MainActivity : ComponentActivity() {
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) { Text("PRODUCT", color=Gold, fontWeight=FontWeight.Bold, fontSize=11.sp); Text("BUY / SELL (₹)", color=Gold, fontWeight=FontWeight.Bold, fontSize=11.sp) } }
         items(rates) { rate -> RateCard(rate) }
         item { ForecastCard(forecast) }
-        item { GoldVideoCard(videoTitle, videoUrl) }
+        item { GoldVideoCard(videoTitle, videoUrl, videoThumb) }
         item { Text("Note: Rates are published by KRISHNA (Indore) and exclude GST, making charges and wastage. Verify before trading.", color=Muted, fontSize=11.sp, lineHeight=16.sp, modifier=Modifier.padding(vertical=8.dp)) }
     }
 }
@@ -353,22 +366,65 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Opens the gold prediction video; YouTube app handles the https link when installed. */
-@Composable private fun GoldVideoCard(title:String, url:String) {
+@Composable private fun GoldVideoCard(title:String, url:String, thumbnail:String) {
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(16.dp))
-            .clickable { openUrl(context, url) }.padding(14.dp),
+            .clickable { openUrl(context, url) }.padding(12.dp),
         verticalAlignment=Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(38.dp).background(Color(0xFFFF0033).copy(alpha=.16f), CircleShape), contentAlignment=Alignment.Center) {
-            Text("▶", color=Color(0xFFFF5A6E), fontSize=16.sp)
+        Box(
+            Modifier.width(104.dp).height(62.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0A1C33)),
+            contentAlignment=Alignment.Center,
+        ) {
+            VideoThumbnail(thumbnail)
+            Box(
+                Modifier.size(26.dp).background(Color(0xCC0A1C33), CircleShape),
+                contentAlignment=Alignment.Center,
+            ) { Text("▶", color=Color(0xFFFF5A6E), fontSize=11.sp) }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color=Color.White, fontWeight=FontWeight.Bold, fontSize=13.sp, maxLines=2, overflow=TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
             Text("YouTube पर देखें — क्लिक करने पर वीडियो चलेगा", color=Muted, fontSize=10.sp)
         }
+        Spacer(Modifier.width(6.dp))
         Text("›", color=Gold, fontSize=20.sp)
+    }
+}
+
+/**
+ * The video's YouTube still (`thumbnailUrl` from `appContent/goldVideo`). Downloaded
+ * once per URL off the main thread; nothing is drawn while it loads or if the
+ * download fails, so the dark tile and the play badge remain visible.
+ */
+@Composable private fun VideoThumbnail(url:String) {
+    val bitmap = remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap.value = if (url.isBlank()) null else withContext(Dispatchers.IO) {
+            try {
+                val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                try {
+                    connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    bitmap.value?.let {
+        Image(
+            bitmap = it.asImageBitmap(),
+            contentDescription = "Video thumbnail",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -515,6 +571,19 @@ private fun istFormat(pattern:String):SimpleDateFormat = SimpleDateFormat(patter
  * one any time by writing `appContent/goldVideo { title, url }` in Firestore.
  */
 private const val YOUTUBE_GOLD_VIDEO = "https://www.youtube.com/watch?v=pzqooWfIhM4"
+
+/**
+ * YouTube still for a watch link (`https://img.youtube.com/vi/<id>/mqdefault.jpg`).
+ * Used as the card thumbnail and as the fallback when a pinned document carries
+ * only `url`, so the card is never left without an image. Empty when the link is
+ * not a YouTube watch/short URL.
+ */
+private fun youtubeThumbnail(url:String):String {
+    val id = Regex("[?&]v=([A-Za-z0-9_-]{6,})").find(url)?.groupValues?.getOrNull(1)
+        ?: Regex("youtu\\.be/([A-Za-z0-9_-]{6,})").find(url)?.groupValues?.getOrNull(1)
+        ?: return ""
+    return "https://img.youtube.com/vi/$id/mqdefault.jpg"
+}
 
 private const val DEFAULT_RISK_NOTE =
     "यह अनुमान बाज़ार जोखिम (market risk) पर आधारित है और भाव कभी भी बदल सकते हैं। KRISHNA Gold & Silver किसी भाव की गारंटी नहीं देता। यह निवेश सलाह नहीं है।"

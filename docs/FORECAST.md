@@ -78,8 +78,14 @@ private const val YOUTUBE_GOLD_VIDEO = "https://www.youtube.com/watch?v=pzqooWfI
 
 (News18 MP Chhattisgarh, Hindi, expert gold outlook — 2026-12-04 ko public verify kiya.)
 Click par `Intent.ACTION_VIEW` chalta hai, isliye YouTube app installed ho to video
-seedha app mein play hota hai; warna browser. Thumbnail app ke andar nahi chalti,
-video YouTube par khulti hai.
+seedha app mein play hota hai; warna browser.
+
+Card par video ka **thumbnail** dikhta hai. Image `appContent/goldVideo` ke
+`thumbnailUrl` field se aati hai (`refreshGoldVideo` YouTube search result ka
+`medium` thumbnail wahan likhta hai). Agar doc mein sirf `url` ho, to app khud
+watch link ke video id se `https://img.youtube.com/vi/<id>/mqdefault.jpg` bana leti
+hai, isliye purane pins bhi thumbnail ke saath dikhte hain. Image load na ho to
+dark tile + play badge hi rehta hai — card khali nahi dikhta.
 
 ### Roz ka trending video (auto)
 
@@ -90,8 +96,9 @@ video YouTube par khulti hai.
 2. `videos.list` — asli view counts.
 3. Code mein filter: title mein **metal** (gold/silver/सोना/चांदी) + **prediction/rate intent**
    hona chahiye; Hindi title ko 1.4x boost; sabse zyada views wala jeetta hai.
-4. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai — app
-   ka card turant naya video kholne lagta hai (koi APK rebuild nahi).
+4. Winner `appContent/goldVideo` mein `source: "auto"` ke saath likha jata hai —
+   `title`, `url`, `videoId`, `thumbnailUrl`, views, channel, `updatedAt` — app ka
+   card turant naya video aur uski thumbnail dikhane lagta hai (koi APK rebuild nahi).
 
 Chahiye sirf ek key: Google Cloud console → **YouTube Data API v3** enable karo →
 Credentials → API key → `functions/.env.krishna-golds` mein `YOUTUBE_API_KEY=...` →
@@ -111,6 +118,9 @@ ko `auto` kar do ya field hata do.
 2. Do fields, dono type **string**:
    - `url` = `https://www.youtube.com/watch?v=<VIDEO_ID>`
    - `title` = jo card par dikhana hai, e.g. `गोल्ड प्राइस प्रेडिक्शन · 8 दिसंबर`
+   - `thumbnailUrl` (optional) = video ki image, e.g.
+     `https://img.youtube.com/vi/<VIDEO_ID>/mqdefault.jpg`; na do to app `url` se
+     khud bana leti hai.
 3. Save. App ka snapshot listener turant uthata hai — **naya APK banane ki zaroorat nahi**.
 
 Rules `appContent` ko public-read / client-write-deny rakhte hain, isliye ye doc

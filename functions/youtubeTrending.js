@@ -37,6 +37,20 @@ function isHindi(title) {
 }
 
 /**
+ * YouTube still for a video: the search result's own thumbnail when it is a
+ * usable https URL, otherwise the deterministic i.ytimg.com pattern. The card
+ * shows this image, so it must never be empty or a http:// URL.
+ */
+function thumbnailOf(videoId, thumbnails) {
+  const order = ['medium', 'high', 'default', 'standard', 'maxres'];
+  for (const size of order) {
+    const url = thumbnails && thumbnails[size] && thumbnails[size].url;
+    if (typeof url === 'string' && /^https:\/\//.test(url.trim())) return url.trim();
+  }
+  return `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`;
+}
+
+/**
  * Picks the best candidate from search items + a stats map.
  * Pure, so it can be tested without the network.
  */
@@ -59,6 +73,7 @@ function pickBestVideo(items, statsById = {}) {
       channelTitle: typeof snippet.channelTitle === 'string' ? snippet.channelTitle : null,
       publishedAt: typeof snippet.publishedAt === 'string' ? snippet.publishedAt : null,
       viewCount: Number.isFinite(viewCount) && viewCount > 0 ? viewCount : 0,
+      thumbnailUrl: thumbnailOf(videoId, snippet.thumbnails),
       hindi: isHindi(title),
     });
   }
@@ -163,6 +178,7 @@ module.exports = {
   findTrendingGoldVideo,
   pickBestVideo,
   isRelevant,
+  thumbnailOf,
   QUERY,
   MAX_RESULTS,
   DEFAULT_DAYS,

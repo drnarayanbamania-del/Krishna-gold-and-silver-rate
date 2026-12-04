@@ -71,8 +71,12 @@
   .inner .nm{flex:1} .inner .nm span{color:var(--muted);font-size:9px;display:block}
   .video{display:flex;align-items:center;gap:12px;background:var(--surface);border-radius:16px;
        padding:14px;text-decoration:none;color:#fff}
-  .video .play{width:38px;height:38px;border-radius:50%;background:#ff003329;color:#FF5A6E;
-       display:flex;align-items:center;justify-content:center;font-size:16px;flex:0 0 38px}
+  .video .play{width:26px;height:26px;border-radius:50%;background:#CC0A1C33;color:#FF5A6E;
+       display:flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 26px}
+  .video .thumb{position:relative;flex:0 0 104px;width:104px;height:62px;border-radius:10px;
+       overflow:hidden;background:#0A1C33;display:flex;align-items:center;justify-content:center}
+  .video .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .video .thumb .play{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
   .video .vt{flex:1;display:block}
   .video .vt b{font-size:13px;display:block}
   .video .vt small{color:var(--muted);font-size:10px;display:block;margin-top:2px}
@@ -273,7 +277,10 @@ function render(){
       <div class="rowhead"><span>PRODUCT</span><span>BUY / SELL (₹)</span></div>
       ${ratesHTML()}
       <a class="video" href="https://www.youtube.com/watch?v=pzqooWfIhM4" target="_blank" rel="noopener">
-        <span class="play">▶</span>
+        <span class="thumb">
+          <img src="https://img.youtube.com/vi/pzqooWfIhM4/mqdefault.jpg" alt="Video thumbnail" loading="lazy">
+          <span class="play">▶</span>
+        </span>
         <span class="vt"><b>गोल्ड प्राइस प्रेडिक्शन · एक्सपर्ट का अनुमान</b><small>YouTube पर देखें — क्लिक करने पर वीडियो चलेगा</small></span>
         <span class="vgo">›</span>
       </a>
