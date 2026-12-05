@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "Krishna Gold and Silver Rate",
+    "type": "android",
+    "path": "."
+  },
+  "android": {
+    "target": "debug-apk",
+    "java_version": "17"
+  }
+}
