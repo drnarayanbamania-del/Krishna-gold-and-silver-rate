@@ -202,7 +202,13 @@ test('runForecastJob: with no published board it records no_published_rates', as
 test('runFreshnessMonitor: logs a run and never writes a rate', async () => {
   const db = createDb();
 
-  const result = await runFreshnessMonitor({ db, admin: createAdminStub(), env: {} });
+  // 11:30 IST: after the AM deadline, a missing board must raise one alert.
+  const result = await runFreshnessMonitor({
+    db,
+    admin: createAdminStub(),
+    env: {},
+    now: new Date('2026-12-04T06:00:00.000Z'),
+  });
 
   assert.equal(result.status, 'logged');
   assert.equal(result.freshness, 'MISSING');
