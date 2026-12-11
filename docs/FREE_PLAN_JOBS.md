@@ -1,171 +1,72 @@
 # Free plan par scheduled jobs (bina Blaze)
 
-Cloud Functions (scheduled ya callable) **Blaze plan** ke bina deploy nahi hote —
-Spark plan par `firebase deploy --only functions` ye error deta hai:
+Cloud Functions (scheduled ya callable) **Blaze plan** ke bina deploy nahi hote.
+Isliye free-plan background jobs GitHub Actions se chalte hain; ye jobs rates ko
+kabhi publish ya overwrite nahi karte.
 
-```
-Error: Your project krishna-golds must be on the Blaze (pay-as-you-go) plan…
-Required API artifactregistry.googleapis.com can't be enabled until the upgrade is complete.
-```
+| Job | Kya likhta hai | Schedule (IST) |
+| --- | --- | --- |
+| `video` | `appContent/goldVideo` (auto video + thumbnail) | roz 07:00 |
+| `forecast` | `rateForecasts/latest` (3–7 din outlook) | har 6 ghante |
+| `monitor` | `rateMonitorLogs` (freshness + alerts; read-only for rates) | har 2 ghante |
 
-Isliye ye repo jobs ko **GitHub Actions** se chalata hai. Code wahi hai jo Cloud
-Functions chalate the: `functions/jobs.js` ke functions. Do runner hain, ek hi
-implementation:
+## KRISHNA Indore shop rates — manual admin publishing
 
-| Job | Kya likhta hai | Schedule (IST) | Cloud Functions | Free plan |
-| --- | --- | --- | --- | --- |
-| `video` | `appContent/goldVideo` (`source: auto`, thumbnail ke saath) | roz 07:00 | `refreshGoldVideo` | `.github/workflows/scheduled-jobs.yml` |
-| `forecast` | `rateForecasts/latest` (3–7 din outlook + Hindi reasons) | har 6 ghante | `rateForecastJob` | wahi workflow |
-| `monitor` | `rateMonitorLogs` (freshness + alerts) | har 2 ghante | `rateFreshnessMonitor` | wahi workflow |
-| `rates` | `publicRates/current` + `rateHistory/{date}_{session}` (IBJA board) | roz 12:45 aur 18:45 | _nahi_ | wahi workflow |
+**Paid IBJA / Metals.Dev subscription ki zaroorat nahi hai.** KRISHNA ka official
+public rate board Indore shop ke BUY/SELL rates hain. Authorized owner/admin
+`rates.json` mein actual shop rates bharega aur manual workflow se publish karega:
 
-Rate board ke do raste hain: **automatic IBJA job** (neeche) aur **manual board**
-(neeche wala `rates.json` rasta, jab apne Indore numbers daalne hon). Manual raste ke liye
-repo root mein committed **`rates.json` template** hai (ids `gold999` … `silver999`,
-prices `0`); usme asli numbers aur publish wale din ki IST `rateDate` bharein, phir:
+1. Repo root ki `rates.json` template mein real BUY/SELL values aur current IST
+   `rateDate` bharein. Zero/placeholder prices publish na karein.
+2. GitHub **Actions → Publish rate board → Run workflow** kholein.
+3. Pehle `dry_run` enable karke validation check karein; phir `dry_run` off karke
+   actual publish chalayein.
+4. Workflow ek transaction mein `publicRates/current`, matching
+   `rateHistory/{rateDate}_{session}` aur `adminAuditLogs` update karta hai.
+   Existing same-date/session board overwrite nahi hota.
 
-- **Actions → Publish rate board → Run workflow** — pehle `dry_run` ✅ se validate
-  (kuch likha nahi jayega), phir uncheck karke asli publish. Ek hi transaction mein
-  `publicRates/current`, `rateHistory/{rateDate}_{session}` aur `adminAuditLogs`
-  likhta hai; validation wahi jo `publishRates` callable mein hai. Workflow:
-  `.github/workflows/publish-rates.yml`, steps detail mein
-  [Firestore seed script](FIRESTORE_SEED.md#pehla-rate-board-publish-karna).
-- Laptop par credentials ho to local barabar ka rasta (repo root se):
-  `cd functions && npm run seed:rates -- --file ../rates.json --dry-run`, phir bina
-  `--dry-run`.
+Laptop se publish karne ka alternative:
+`cd functions && npm run seed:rates -- --file ../rates.json --dry-run`,
+phir `--dry-run` hata kar publish karein. Dono routes ko Firebase service-account
+credentials chahiye; GitHub workflow mein ye `FIREBASE_SERVICE_ACCOUNT` secret
+ke roop mein rakhein. Secret ko code/chat mein kabhi paste na karein.
 
-Same `date + session` ka board dobara publish nahi hota, isliye ek baar numbers check
-karke chalayein. App rates sirf Firestore se padhti hai (snapshot listener), isliye
-board likhte hi APK rebuild ke bina cards update ho jate hain.
+**Important separation:** scheduled jobs mein koi IBJA/Metals.Dev fetch ya rates
+publish trigger nahi hai. `publicRates/current` ko sirf manual KRISHNA shop-rate
+publisher update karta hai. IBJA ko abhi app ke local Indore rate ke roop mein
+use nahi kiya jayega.
 
-## Automatic IBJA board — `metals.dev` (roz 12:45 aur 18:45 IST)
+## Cron status — `systemJobs/latest`
 
-`rates` job IBJA ka benchmark board khud publish karta hai. Source: metals.dev ka
-`authority=ibja` endpoint (IBJA — India Bullion and Jewellers Association; wahi benchmark
-jo gold loan/bank software use karte hain). Free plan mein **100 requests/month** milti hain
-– din ke 2 fetch mahine mein ~62, isliye limit ke andar rehta hai. Code:
-`functions/metalsDevRates.js` (fetch + parse) aur `functions/jobs.js` ka
-`runRatesPublish`.
-
-Setup (ek baar):
-
-1. [metals.dev](https://metals.dev/pricing) par free account → API key (card nahi lagta).
-2. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
-   naam **`METALS_DEV_API_KEY`**. Key chat/code mein kabhi na rakhein.
-3. Pehle **dry-run** dekhein: **Actions → Scheduled jobs → Run workflow**, `job` = `rates`,
-   `dry_run` = ✅. Ye sirf feed fetch karta hai, board print karta hai, kuch likhta nahi —
-   aur ise Firestore credentials ki bhi zaroorat nahi. Log ki pehli line response ke
-   **sirf rate key names** batati hai (`metals.dev returned N rate key(s): …`, bina values
-   aur bina API key) — isse turant pata chalta hai ki parser ke expected naam sahi hain ya
-   nahi; mismatch ho to wahi line dikhati hai feed ne kaunse naam bheje.
-
-Kya likhta hai: 6 rows — `gold999`, `gold995`, `gold916`, `gold750`, `gold585` (₹/10g) aur
-`silver999` (₹/kg), session `AM` ya `PM`. IBJA ek hi benchmark value deta hai, isliye
-**BUY = SELL = IBJA rate** (koi spread nahi banaya jata). Jin purities ke liye feed
-alag number nahi deta, wo 999 se purity ratio se derive hoti hain aur record mein
-`derivedPurities` list ho jati hain; record par `basis: "ibja"` bhi rehta hai.
-
-Skip kab hota hai (kuch likha nahi jata, app purana board `● STALE` dikhata rehta hai):
-
-- **Weekend** — IBJA Sat/Sun publish nahi karta, isliye cron shanivar/ravivar ko skip.
-- **Holiday / session abhi nahi aaya** — feed ka apna `timestamp` aaj (IST) ka nahi hai to
-  skip; kal ka number aaj ka bata kar publish nahi hota.
-- **AM value hai 15:00 IST ke baad** — aisa board app turant stale dikhata, isliye publish
-  nahi karte. Session sirf clock se nahi tay hota: agar feed `_am`/`_pm` keys nahi deta
-  (sirf `ibja_gold`/`ibja_silver`), to payload ke **apne `timestamp`** se dekha jata hai —
-  ~17:00 IST ke PM poll se pehle ka number AM maana jata hai. Isliye 18:45 wala run subah
-  ka number "PM" bol kar LIVE nahi dikha sakta; timestamp padha na ja sake to bhi AM hi maana
-  jata hai (yaani PM board publish nahi hota).
-- Key missing → **skip**, koi guessed/derived rate nahi.
-
-Limits: session ki taareekh+session dobara publish nahi hoti (validator), isliye 12:45 wala
-run PM board nahi likh sakta. Free plan ki 100 requests khatam ho jayein to job fail hoga
-(workflow red) — `systemJobs/latest.rates` mein error dikh jayega; tab tak app purana board
-dikhata hai. Zyada chahiye to metals.dev Copper ($1.79/month, 2,000 requests).
-
-**Indore vs IBJA:** ye India-wide benchmark hai. Indore Sarafa ka apna local rate isse
-thoda alag ho sakta hai — us case mein manual `rates.json` rasta use karein ya local
-premium pehle tay karein; job khud koi premium nahi jodta.
-
-## Cron chal raha hai ya nahi — `systemJobs/latest`
-
-Har job ke baad `runJob.js` ek chhota status merge karta hai, doc **`systemJobs/latest`**:
-
-```json
-{
-  "forecast": {
-    "status": "ok",                 // ok | skipped | failed
-    "ranAt": "Timestamp",
-    "finishedAt": "Timestamp",
-    "durationMs": 4310,
-    "result": { "status": "no_published_rates", "boardsRead": 0 },
-    "error": null,                  // failed par asli message (500 chars tak)
-    "target": "github-actions"      // ya "cli" (local `npm run job:*`)
-  },
-  "video": { /* ... */ },
-  "monitor": { /* ... */ },
-  "rates": { /* ... */ },          // automatic IBJA publish
-  "updatedAt": "Timestamp"
-}
-```
-
-Isse ek hi jagah dikh jaata hai ki cron sach mein chal raha hai: `ranAt` refresh ho raha
-hona chahiye, aur koi bhi chup-chaap fail hua job `status: "failed"` + `error` ke saath
-wahan dikhega (GitHub Actions ka run bhi fail dikhega, par Firestore entry tab bhi banti
-hai jab workflow poori tarah nahi gira).
-
-Console: Firestore → `systemJobs` → `latest`. Job ka naam hi field hai (`video` /
-`forecast` / `monitor`), isliye app ko `systemJobs` padhne ki zaroorat nahi — ye sirf
-admin ke liye hai.
+Har scheduled job apna result `systemJobs/latest` mein merge karta hai:
+`video`, `forecast` aur `monitor` fields mein status, run time, duration,
+result/error aur target. Rates publish ka status workflow run aur
+`adminAuditLogs` mein verify karein; scheduled runner mein `rates` job nahi hai.
 
 ## Setup (ek baar)
 
-1. **Service-account key** — Firebase console → Project settings → Service accounts
-   → *Generate new private key*. JSON file download hogi (isse Firestore likhne ka
-   access milta hai).
-2. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**
-   - `FIREBASE_SERVICE_ACCOUNT` = us JSON file ka **poora content**
-3. Optional secrets/variables (jo bhi feature chahiye):
-   - `YOUTUBE_API_KEY` (secret) — video refresh ke liye zaroori, warna job skip hota hai
-   - `YOUTUBE_MIN_VIEWS` (variable, default `5000`)
-   - `YOUTUBE_ALLOWED_CHANNELS` (variable, comma separated ids/`@handles`)
-   - `ALERT_WEBHOOK_URL` (secret) + `ALERT_WEBHOOK_CHANNEL`/`ALERT_WEBHOOK_TOKEN` (optional)
-   - `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` — Hindi AI commentary (optional)
-4. **Actions** tab → *Scheduled jobs* → **Run workflow** se ek baar test run karein
-   (`job: all`), taaki secret aur permissions confirm ho jayein.
+1. Firebase console → Project settings → Service accounts se service-account JSON
+   generate karein.
+2. GitHub repo → **Settings → Secrets and variables → Actions** mein
+   `FIREBASE_SERVICE_ACCOUNT` secret banayein aur JSON ka poora content value mein
+   rakhein.
+3. Optional:
+   - `YOUTUBE_API_KEY` (secret) — video refresh ke liye
+   - `YOUTUBE_MIN_VIEWS`, `YOUTUBE_ALLOWED_CHANNELS` (variables)
+   - `ALERT_WEBHOOK_URL` (secret), `ALERT_WEBHOOK_CHANNEL`,
+     `ALERT_WEBHOOK_TOKEN` (optional alert delivery)
+4. Actions tab mein **Scheduled jobs → Run workflow** se `all` test karein.
 
-## Local run (same code, apne laptop se)
+## Free plan ki limits
 
-```bash
-cd functions
-npm install
-FIREBASE_SERVICE_ACCOUNT="$(cat ../serviceAccountKey.json)" node scripts/runJob.js all
-# ya: node scripts/runJob.js video --key ../serviceAccountKey.json
-```
+- GitHub Actions cron exact minute par guaranteed nahi; kuch minutes late ho sakta hai.
+- Private repository par GitHub plan ke monthly free minutes apply hote hain.
+- 60 din repository inactivity par GitHub scheduled workflows pause kar sakta hai.
+- GitHub Actions se Firestore write ke liye valid `FIREBASE_SERVICE_ACCOUNT`
+  secret chahiye. Manual rates workflow mein `dry_run` validation writes nahi karti.
 
-`node scripts/runJob.js --help` se options dekhein. Har job dobara chalane par bhi
-safe hai (video manual pin ko nahi chhedta, forecast overwrite karta hai, monitor
-ek din mein ek hi alert bhejta hai).
+## Firebase cost note
 
-## Free plan ki limits (jaan lena zaroori)
-
-- GitHub Actions cron **exact time par nahi chalta** — 5–20 min late ho sakta hai.
-  Rate freshness alert ke liye ye theek hai; second-level timing chahiye to Blaze.
-- Private repo par monthly free minutes (2,000) lagte hain. Ye schedule ~500
-  minute/month leta hai (monitor 12×/din, forecast 4×/din, video 1×/din).
-- 60 din tak repo par koi activity na ho to GitHub scheduled workflows **band kar
-  deta hai** — ek manual run ya commit se wapas chalu hote hain.
-- Workflow run tab hi kaam karta hai jab `FIREBASE_SERVICE_ACCOUNT` secret maujood
-  ho; warna wo saaf error ke saath fail hota hai (chup-chaap skip nahi karta).
-
-## Blaze par shift karna ho to
-
-Blaze enable karne ke baad:
-
-```bash
-npx -y firebase-tools@latest deploy --only functions
-```
-
-Cloud Functions schedules apne aap chalu ho jayenge (same `jobs.js`). Us waqt
-`scheduled-jobs.yml` ko disable kar dein (Actions → workflow → ⋯ → Disable), warna
-dono jagah se job chalega — duplicate writes nahi honge, par log do jagah aayenge.
+IBJA subscription na lene se IBJA data cost zero rahegi. Firebase/Firestore,
+GitHub Actions aur any other enabled services ki apni plan limits/quotas hain;
+unlimited usage assume na karein.
