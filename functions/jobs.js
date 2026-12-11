@@ -192,8 +192,7 @@ async function runForecastJob({
  * A failed delivery is retried on the next run until the webhook accepts it, and
  * a missing webhook is reported instead of silently dropping the alert.
  */
-async function runFreshnessMonitor({ db, admin, env = process.env, deliver = deliverAlert }) {
-  const now = new Date();
+async function runFreshnessMonitor({ db, admin, env = process.env, deliver = deliverAlert, now = new Date() }) {
   const alertConfig = readAlertConfig(env);
   const currentSnapshot = await db.collection('publicRates').doc('current').get();
   const current = currentSnapshot.exists ? currentSnapshot.data() : null;
